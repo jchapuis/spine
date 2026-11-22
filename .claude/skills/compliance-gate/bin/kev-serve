@@ -10,6 +10,11 @@ set -eu
 MODEL="${KEV_MODEL:-jchapuis/kev-4b-spine-scala}"
 PORT="${KEV_PORT:-8009}"
 
+# torch.compile otherwise forks one compile worker per core and keeps the pool for the server's lifetime: on the
+# 20-core dev box that was 21 idle workers holding ~1 GB each, ~21 GB that crowded CI into a whole-box OOM.
+# Compiling in-process costs a slower first request only.
+export TORCHINDUCTOR_COMPILE_THREADS="${TORCHINDUCTOR_COMPILE_THREADS:-1}"
+
 # Physical path, so this resolves to the spine root even when invoked through a
 # project's symlinked .claude/skills. bin -> compliance-gate -> skills -> .claude -> spine
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
