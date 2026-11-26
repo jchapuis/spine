@@ -133,8 +133,19 @@ defect to fix silently.
 ### 6c. Jargon pass — names and prose a newcomer can read
 
 Run this once over the whole diff: code identifiers, config keys and env vars, metric names and attribute values, log
-text, test names, the README and the PR body. A name should say what the thing is. Report a name that would only make
-sense to someone who has already read the code. Look especially for these:
+text, test names, the README and the PR body. Also read the existing names inside every function, type and file the
+diff touches, not only the names it adds: an unclear name that a change works around is the change's to fix, or it
+survives PR after PR. A name should say what the thing is. Report a name that would only make sense to someone who has
+already read the code. Look especially for these:
+
+- **The `scala#naming` faults.** Check each against that section:
+  - a search not named as one (`locate`, `matchNear` for a function that searches and can find nothing);
+  - a bare relation word standing in for the thing (`near`, `along`, `beside`, `placed`, `match`: `alongCourse` for a
+    distance from the start);
+  - a type named for how it was produced (`PlacedProgress`);
+  - an enum name that is false for some of its cases (`FixLocatedBy.OffCourseConfirmed`);
+  - an unqualified generic noun (`Margin`, `Source`, `Result`);
+  - parameters that always travel together left loose instead of one named type.
 
 - **Metaphor or shorthand for a concept that has a plain name.** Examples: "ask" for a requested distance,
   "ladder"/"rung" for a ranked list and a position in it, "filler", "strut", "chain", "footprint", "copies",
