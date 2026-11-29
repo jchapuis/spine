@@ -6,6 +6,20 @@ triggers:
   - file_patterns: ['**/*.scala', '**/*.sc']
 
 mechanical_checks:
+  - id: reuse-first.hand-written-codec
+    tool: ripgrep
+    severity: warning
+    pattern: '\b(Decoder|Encoder)\.instance\b|Codec\.string\.mapDecode\('
+    paths: ['**/src/main/**/*.scala']
+    message: 'Derive the codec (`ConfiguredCodec` for snake_case / discriminators, `tapir-iron` for refined strings); hand-write one only for a wire shape derivation cannot express, and say which in the PR'
+    references: ['tapir#key-rules']
+  - id: reuse-first.duration-to-java-at-call-site
+    tool: ripgrep
+    severity: warning
+    pattern: '\.(plus|minus)\([^)]*\.toJava\)'
+    paths: ['**/*.scala']
+    message: 'Use the shared `Instant +/- FiniteDuration` extension instead of converting with `.toJava` at the call site'
+    references: ['reuse-first#quick-start']
   - id: reuse-first.hand-written-js-facade
     tool: ripgrep
     severity: warning
@@ -25,6 +39,8 @@ mechanical_checks:
 - Before writing a custom non-blank/non-empty/range validator, **check Iron**.
 - Before writing a `@js.native` facade, **check scala-js-dom and the ScalablyTyped `typings.*`** (see *JS interop* below).
 - Before threading the same dependency through every method, **use Scala 3 `using`/`given`**.
+- Before writing a component of a kind the code already has (a reducer, behavior, algebra, repository, view, test suite), **read two of its siblings and copy their shape** (see *Follow the shape of its siblings*).
+- Before converting at a call site (`instant.plus(duration.toJava)`), **look for the shared extension** that already bridges the two types.
 - Before reaching for a Java API, **check for the Scala-native idiom**. `java.util.regex.Pattern` → `scala.util.matching.Regex`; `scala.io.Source` → os-lib `os.read.lines`. Java interop is fine when no Scala idiom exists; prefer the Scala-native one when it does — it reads as project idiom and avoids the interop seams (`null`, checked exceptions) the rest of the code is built to avoid.
 
 ## Why
@@ -72,6 +88,14 @@ Before writing a `@js.native` facade (`@JSImport`, `@JSGlobal`, a `js.Object` tr
 
 Hand-write a facade only when none of these ships usable types (no `.d.ts`, or the converted shape can't be called type-safely), and say why in the PR. A test seam over a plugin is still a narrow trait typed with the generated types, not a re-declaration of them.
 
+### Follow the shape of its siblings
+A new component of a kind the code already has is written the way its siblings are, not the way it would be written from scratch. Before the first line:
+1. Find two existing components of the same kind, nearest first: same package, then same module (other reducers beside a new reducer, other behaviors beside a new behavior, other suites for a new suite).
+2. Copy their structure: the signatures (what comes in, in which order, what goes out), the helpers and base types they build on, how state, outputs, config and errors flow, and how their tests are laid out.
+3. Never introduce a second pattern for the same kind. If the siblings disagree, follow the newer one and say so in the PR. If the new component truly needs a different shape, state the departure and the reason in the PR, so the reviewer decides; don't let it slip in.
+
+A project decision about how a kind of component is written is visible in its siblings even when it is written down nowhere else. Reading them is how a subagent with no memory of that decision still follows it.
+
 ### Step 4 — When the helper genuinely doesn't exist
 Then write it — but place it where the next person will find it:
 - Extension methods on the type live next to the type (or in a `*Extensions` companion).
@@ -80,7 +104,7 @@ Then write it — but place it where the next person will find it:
 
 ## Decision rule
 Before writing the first line of a helper, ask three questions:
-1. Does an extension/method on this type already do it? *(serena search)*
+1. Does an extension/method on this type already do it? *(serena search)* Is there a sibling component whose shape this one should copy?
 2. Is there a combinator I'm forgetting? *(table above → relevant skill)*
 3. If I'm about to add a dependency: is something in the transitive closure already enough? *(dep tree)*
 
@@ -95,6 +119,7 @@ If any answer is yes → use it. If all are no → write the helper, and place i
 | "I'll dedupe it later if a reviewer flags it" | "Later" is a follow-up PR that competes with new work and usually loses. |
 | "Adding the dependency is simpler than checking the tree" | A duplicate dep ships two versions of the same concern; the tree check is one command. |
 | "Writing the facade is quicker than finding the typings" | The typings were generated the moment the package entered `package.json`; the facade is a second, unchecked copy of them. |
+| "My version of this reducer/behavior/suite is cleaner" | Two shapes for one kind is worse than either: every later reader and agent has to learn both. Follow the siblings, or argue the change for all of them in the PR. |
 | "A quick loop is fine here" | Imperative iteration is exactly the tell-tale the combinator table exists for — scan it first. |
 
 ## Cross-references

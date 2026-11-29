@@ -61,7 +61,10 @@ Agent 2 — compliance gate:
 > violation with file:line, the skill it breaks, and the fix. Name the skills you checked that
 > passed clean. Run the skill's necessity pass (step 6b) over the whole target against its stated
 > intent (PR body or commit messages) and report its findings in their own section. Run the jargon
-> pass (step 6c) over the same target and report it in a section of its own. Run the simplicity
+> pass (step 6c) over the same target, including its naming question for every identifier the diff
+> introduces or renames, and report it in a section of its own. For every new component, find two existing
+> siblings of the same kind and report any structural difference (`reuse-first#follow-the-shape-of-its-siblings`),
+> naming the sibling to follow. Run the simplicity
 > pass (step 6d) over the same target and report it in a section of its own, worth-it findings
 > before taste, and decisions that would reverse a recorded choice apart. If the mechanical layer has already been run, say so and spend your effort on the
 > LLM-judgment layer instead of repeating it.
@@ -152,7 +155,9 @@ go there, so the person reads them together.
   decisions to `<git-dir>/ck-decisions.md`, **overwriting** it so it only ever holds this run's
   open decisions. Once the PR is open, send them **with** the guided review:
   `get_guide_brief`, then a single `submit_guide` call. Its `body` carries the decision questions
-  and its `patch` is `gh pr diff <number>`. That is one message, not a guide followed by a separate
+  and its `patch` is the pushed diff: `git diff <base>...<pushed sha>`, or `gh pr diff <number>` only after
+  `gh pr view <number> --json headRefOid` equals the sha you just pushed (GitHub can serve the old diff for a
+  while after a push, and a guide built from it shows the code before the fixes). That is one message, not a guide followed by a separate
   question. Then delete the file. The global CLAUDE.md's post-PR guide step does the same, so the
   file is used up whichever session opens the PR.
 - **Large PR (20+ files or 600+ changed lines): add a PR Lens diagram to the guide.** After the

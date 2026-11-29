@@ -34,6 +34,7 @@ triggers:
 - **Iron integration**: import `sttp.tapir.codec.iron.*` to get `Schema` and `Codec` for Iron refined types automatically.
 - **Status codes**: defaults are 200/400; override with `.out(statusCode(StatusCode.Created))` or `.out(statusCode)` for dynamic codes.
 - **infallibleEndpoint**: use when error channel is `Unit` / no errors can occur.
+- **Derive codecs; hand-write only what derivation can't express.** JSON bodies derive with circe's `ConfiguredCodec` (`Configuration.default.withSnakeCaseMemberNames`, `.withDiscriminator(...)`) for snake_case or tagged wire shapes, as `FinishChoice` and `RideTime` do. A hand-written `Encoder.instance` / `Decoder.instance` / `Codec.string.mapDecode` needs a wire shape derivation cannot produce, and says which in the PR. A string with a format (a version, a checksum, a file name) is a refined type with `tapir-iron`'s codec, not a regex parsed by hand.
 
 ## Output expectations
 - Endpoint definitions live in `shared/` and are cross-compiled for JVM and JS.

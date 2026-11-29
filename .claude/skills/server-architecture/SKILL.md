@@ -103,6 +103,10 @@ def fetchAccount(id: AccountId): F[Either[AccountError, Account]] =
 
 A generic `wrapServiceError` extension (parameterized over any error supertype) is a good candidate when this pattern recurs across algebras.
 
+**One error channel: algebras raise, the logic layer materializes.** Where the project uses cats-mtl (see `cats-mtl-typed-errors`), an algebra method takes `(using RaiseIO[E])` and returns the plain success type; the Tapir logic layer is the one boundary that turns it into `IO[Either[String, A]]` (in gritmaps, `allowAsEither(...)(toMessage)` and the other helpers in `CatsHelpers.scala`). An algebra returning `IO[Either[...]]` is the outlier, unless it belongs to a family that consistently does (the routing/scoring orchestrators). Raise a typed ADT when a caller branches on it; raise a `String` when the error is only a reason the caller renders. Don't invent a public error ADT nothing branches on.
+
+**Background processes are Behaviors.** A poller, queue drain or scheduler is a `class XxxBehavior(using deps, focusedConfig)` in a `behaviors/` package, not a `runOnce` on an algebra and not a bespoke fs2 `awakeEvery` loop. Only `def start: Resource[IO, Fiber[IO, Throwable, Nothing]]` is public: acquire starts `pollingLoop` (`(poll >> IO.sleep(period)).foreverM`), release cancels and joins the fiber and logs its outcome. `poll` is one private tick that handles its own errors so the loop survives. The Behavior uses the algebra; the algebra knows nothing of the loop. Test it through `start` with `cats.effect.testkit.TestControl` (one virtual tick), never by exposing `poll`.
+
 **Package layout for algebras and services**
 - **Don't bundle everything under one `alg` (or `services`) package.** A flat catch-all package grows into a junk drawer; group by domain area instead.
 - **A domain area gets its own subpackage, trait at the root, implementations inside.** For an external-provider integration or a cohesive feature: `<domain>/Foo.scala` (trait + companion) with `<domain>/impl/` or provider-named impls *inside* that subpackage — implementations never sit outside the namespace of the trait they implement.

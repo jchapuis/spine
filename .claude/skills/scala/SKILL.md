@@ -6,6 +6,20 @@ triggers:
   - file_patterns: ['**/*.scala', '**/*.sc']
 
 mechanical_checks:
+  - id: scala.lambda-rematches-parameter
+    tool: ripgrep
+    severity: error
+    pattern: '\b(\w+)\s*=>\s*\1\s+match\b'
+    paths: ['**/*.scala']
+    message: 'A lambda that only matches its parameter is `f: case … => …` (pattern-matching anonymous function after the colon), not `x => x match`'
+    references: ['scala#syntax--braceless-scala-3-only']
+  - id: scala.boolean-not-named-as-test
+    tool: ripgrep
+    severity: warning
+    pattern: '^\s*(override\s+)?(private\s+)?(lazy\s+)?(def|val)\s+(?!(is|has|can|should|may|must|are|was|were|does|did|needs|will)[A-Z(:\s])(?![a-z]+s[A-Z(:\s])[a-z]\w*(\([^)]*\))?\s*:\s*Boolean\b'
+    paths: ['**/src/main/**/*.scala']
+    message: 'A Boolean reads as a test: `is`/`has`/`can`/`should` prefix or a verb predicate (`contains`, `supersedes`): `isQueued`, not `queued`'
+    references: ['scala#naming']
   - id: scala.action-named-as-participle
     tool: ripgrep
     severity: warning
@@ -166,6 +180,21 @@ list.map: item =>
 ```
 Lambda parameter syntax: `: param =>` (colon-space), never `{ param =>`.
 
+A lambda that only matches on its parameter is a pattern-matching anonymous function after the colon, never a parameter re-matched by name:
+```scala
+// Bad
+codec.mapDecode(name => name match
+  case Archive(version) => DecodeResult.Value(version)
+  case other            => DecodeResult.Error(other, NotAnArchive))
+
+// Good
+codec.mapDecode:
+  case Archive(version) => DecodeResult.Value(version)
+  case other            => DecodeResult.Error(other, NotAnArchive)
+```
+
+**Merge match arms that give the same result.** Arms with a textually identical right-hand side and no bindings become one `case A | B(_) | C =>`. Alternatives keep the match exhaustive. A one-arm-per-pair transition table is no reason to repeat a result: `case (Approaching, UnusableFix | Outside(_) | OutsideConfirmed) => (tracking, Nil)`. Arms that bind a variable stay separate, since alternatives can't bind.
+
 ---
 
 ### Naming
@@ -177,6 +206,11 @@ Lambda parameter syntax: `: param =>` (colon-space), never `{ param =>`.
 - **Parameters that always travel together become one type, named for what it bounds.** `CourseSearchMargin(sideways, ahead)`, not two loose `DistanceMeters`, and not a bare `Margin` — margin of what?
 - **No bare generic nouns** — `Margin`, `Source`, `Result`, `Data`, `Info`, `Item`, `Context`, `Helper`. Qualify them with the domain (`CourseSearchMargin`, `RerouteFailure`), or pick the word that says what the thing is.
 - **An enum's name must hold for every case.** Read each `Enum.Case` aloud: `FixCheckedAgainstCourse.OffCourseConfirmed` reads true; `FixLocatedBy.OffCourseConfirmed` is false for the four cases where the fix was *not* located. Name the enum for what all its values are (a verdict, a state, an outcome), and each case for what distinguishes it: `OffCourseAwaitingConfirmation`, not `OutsideUnconfirmed` — outside of what?
+- **A `Boolean` reads as a test.** A `def`/`val` returning `Boolean` starts with `is`/`has`/`can`/`should`, or is a verb predicate (`contains`, `exists`, `supersedes`): `isPrepareImminent`, not `prepareImminent`; `isAudible`, not `audible`.
+- **A query says what it returns.** `earliestSpeechAt`, not `notBefore` — not before what?
+- **No coined metaphors.** A name that only means something to whoever coined it (`rearm`, `live`, `heard`, `carried`, `admitted`, `LockedIn`, `isLanding`) gets the literal word: `unsent`, `isBandEntry`, `ReachedBand`. Test: would a reader new to the code know what it holds or does from the name alone, without its body?
+- **No near-identical names for different things.** `EarlyCall` beside `EarlyTurnCall` for two unrelated concepts makes every reader stop; name each for what distinguishes it (`EarlyCallConfig`, `EarlyCallAudibility`).
+- **Match the vocabulary of the siblings.** A key type for the `Effort*` cues is `EffortCueKind`, not `StepCueKind`: one concept, one word, across the package.
 - **No abbreviations** — in lambdas, params, local variables: `location =>` not `l =>`, `role =>` not `r =>`. Exception: `_` for genuinely unused params.
 - **Named parameters at call sites** when multiple args share the same type:
 ```scala
@@ -189,6 +223,8 @@ rectangle(left = startX, top = startY, right = endX, bottom = endY)
 ### Functional style
 - No `var`, no mutable collections. Use `foldLeft`, `map`, `flatMap`, `traverse`.
 - Use `Try()` over try/catch for Java interop.
+- **A derived value on an immutable type is a `lazy val`,** not a parameterless `def` that recomputes on every access, in production types and test fixtures alike. Keep `def` for members that take parameters or must recompute.
+- **Name the steps of a dense chain.** A lambda body that builds its result from two or more collection pipelines inline (`traverse` → `map` → a tuple of two `collect`s and a `groupMapReduce`) gets each intermediate as a named `val`, or a private `def` per step. Elegant and unreadable is still unreadable.
 
 **The one `var` exception** is a frontend cell nothing subscribes to, written inside an observer and read outside the signal graph. `laminar#state-cells` owns it — which cell a read belongs to, why `Var` cannot serve, and why a one-slot array or a cell wrapper is the same mutation wearing a costume. It stops at the browser: server code has no reader outside a signal graph, so `scala.no-var` there is a finding to fix, not a warning to leave.
 
@@ -206,7 +242,8 @@ rectangle(left = startX, top = startY, right = endX, bottom = endY)
 
 
 Where explanations belong instead:
-- **Prose explanations go in the global README** — not inline, and not a standalone document per topic.
+- **Prose explanations go in the global README** — not inline, and not a standalone document per topic. Rationale, measurements and "why not the obvious alternative" are written there, concise, with a mermaid or ASCII diagram where a flow or structure is involved; the code carries at most a pointer to the README section.
+- **A gate finding on a comment means: delete the comment.** The exceptions below are narrower than they read; a rationale worth keeping moves to the README.
 - **Tests document behavior** — a well-named test case explains an edge case better than a comment above the branch.
 
 Sanctioned exceptions (rare, deliberate):
@@ -300,10 +337,16 @@ def renderPage(sections: List[Section])(using UserSession): Html =
 
 This is one of Scala 3's structural advantages — use it as a project-wide convention, not a one-off optimization.
 
+**Configuration is ambient context too.** A `*Config` that a component reads, and that its collaborators read as well, is taken as `(using XConfig)`, not as a constructor or method parameter: `CueArbiterReducer(using CueConfig)`, `CaptchaGate(using AuthConfig)`. The same config type passed explicitly to two or more collaborating classes is the signal. A config built and consumed in one place only (a client created with its own settings at the wiring point) may stay a plain parameter. When you touch a sibling that still takes its config explicitly (`HttpTelemetrySink(config)`), move it to `using` in the same change.
+
 ---
 
 ### Companion object placement
 Companions go **below** their class, not above. A narrow error or detail type used by only one class belongs in **that class's companion**, not floating in a shared domain package — see `server-architecture`.
+
+A companion holds only what is about its type alone: constructors, constants, givens. Two shapes don't belong there:
+- **A static helper whose first parameter is the receiver.** `RouteTitle.orWorkoutName(title, workoutName)` called as `RouteTitle.orWorkoutName(x, …)` is an extension: `title.orWorkoutName(workoutName)`, in `<Type>Ops`.
+- **A helper on type A whose logic is about type B.** Put it with B, or in an `Ops` object for the pair; a reader looks for it where its subject lives.
 
 ---
 
@@ -374,6 +417,8 @@ When a cluster of related helpers or an algorithm family grows past a couple of 
 - A cohesive cluster is a testable unit — extracting it is the moment to add the tests it was missing.
 - This is the positive form of the same instinct as "No qualified-private namespaces": organise by named package, not by visibility tricks.
 
+**A feature's models get their own sub-package.** A feature that adds three or more model types puts them in `shared.model.<feature>` (as `garmin/` and `wahoo/` do), not as more files at the root of a package that already holds dozens of unrelated ones.
+
 See `factor-out#where-extracted-code-goes` for the placement table.
 
 ---
@@ -410,7 +455,7 @@ val origin = (row = 0, col = 0)
 ### Case classes
 - **Group fields by shared semantics** — nest cohesive sub-records rather than dumping every field into one flat bag. A `Settings` with a dozen unrelated fields usually wants nested `Display`, `LastSelection`, … groups.
 - **Group semantically-linked parameters into a type** — two `Double`s that always travel together (a coordinate pair, a range, a bound pair) become a small named type or named tuple, not parallel primitives.
-- **`Option` means domain-absent, never a flow stage.** A field that is `None` in one phase and `Some` in another is smuggling a state machine into a product type — model the flow as separate types (or an enum of stages), so each stage's fields are total.
+- **`Option` means domain-absent, never a flow stage or a hidden case.** For every `Option` field, say what `None` means. If the answer is "not written yet" or "failed halfway", it is a flow stage: model the flow as separate types (or an enum of stages), so each stage's fields are total, and persist the record once, when it is complete. If the answer is "the other kind of X" (`TargetBand(low: Option[…])` where `None` means a ceiling band), it is a case of the domain: make it an enum.
 ```scala
 // Bad — Option encodes "not yet connected"; every consumer must re-derive the stage
 case class Account(userId: UserId, providerToken: Option[Token], providerAthleteId: Option[AthleteId])
@@ -419,6 +464,7 @@ case class Account(userId: UserId, providerToken: Option[Token], providerAthlete
 case class Account(userId: UserId)
 case class ConnectedAccount(userId: UserId, providerToken: Token, providerAthleteId: AthleteId)
 ```
+- **State types: transitions in the body, queries outside.** A state case class's body holds only the defs that return a new state (`S => S`: `ticked`, `silenced`, `withX`). Read-only queries (`isSpeaking`, `earliestSpeechAt`) are `extension (s: S)` methods in its `Ops` object, so a reader sees at a glance what can change the state.
 - **No `final case class`** — Scala 3 case classes are effectively final; the modifier is noise.
 - **No `.Default` companion constant** when parameter defaults already give the natural zero value — `Foo()` *is* the default.
 - **Closed sets are `enum`s, not `String`/`Boolean`** — model a fixed set of cases as a Scala 3 `enum`; reserve a hand-written `sealed trait` for GADTs / type-parameter refinement an enum can't express. See `types-first`.
@@ -476,6 +522,7 @@ Format for commits (CLI only): `sbt scalafmtAll` before committing; CI enforces 
 ---
 
 ### Pull requests
+- Title and commit subjects follow Conventional Commits: `feat(scope): …`, `fix(routing): …`, `perf(app): …`, `chore(ci): …`.
 - Concise bullet-point summary + a "Fixes" line.
 - No "Test plan" section, no checklists, no migration notes.
 

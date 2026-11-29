@@ -46,6 +46,7 @@ The centre of this skill. When you catch yourself about to enforce a rule at run
 | A closed set of cases | `enum` / sealed ADT (never a `String`/`Boolean`) | `scala`, `iron#closed-set-refinement-types` |
 | Either/or with no third option | union type `A \| B`, or a sealed ADT | `references/types-first.md` |
 | Absence is possible | `Option`, never `null`/sentinel | `fail-loud`, `cats` |
+| A field is absent only in one stage of a flow, or `None` stands for another kind of the thing | separate per-stage types, or an `enum` of the kinds — never an `Option` (ask what `None` means) | `scala#case-classes` |
 | Only valid state transitions may compile | phantom types / typestate | `references/types-first.md` |
 | A branch refines the type of a field | GADT | `references/types-first.md` |
 | A capability threaded through many calls | `using`/`given`, or context function `?=>` | `scala#using-parameters`, `references/types-first.md` |
@@ -134,7 +135,20 @@ def parse(raw: String): Either[ParseError | SchemaError, Config]
 def audit(entity: HasId & HasTimestamp): LogLine
 ```
 
-### 6. Precision heuristics — when NOT to add a precise type
+### 6. One case's data stays with that case
+When one variant needs extra data or an effect the others don't, match on that variant's type where the data is, and keep the shared function plain. Don't widen the shared signature for it: a by-name `Either`, a function parameter or an `Option` that only one `case` branch reads makes every other caller pass a dummy (`Left("unused")`, `None`).
+
+```scala
+// Bad — every row is .asRight; only USE_ROUNDABOUT needs the exit, and other callers pass a dummy Left
+def readingOf(sign: Int, roundaboutExit: => Either[String, Option[PosInt]]): Either[String, SignReading]
+
+// Good — the roundabout is matched where its exit is known; the table stays total and plain
+instruction match
+  case roundabout: RoundaboutInstruction => roundaboutReading(roundabout.exitNumber)
+  case other                             => readings(other.sign)
+```
+
+### 7. Precision heuristics — when NOT to add a precise type
 Precision has a cost: a newtype is a declaration, a `given Show`/`given Eq`, and a serialization codec. Spend it where a wrong value would do damage; skip it where the value is incidental.
 
 | Add a precise type when the value… | Leave it plain when the value… |
@@ -165,7 +179,7 @@ When you reach for a runtime check (`require`, `if !valid then throw`), a `Boole
 | "I'll validate at the top and trust it after" | That's parse-don't-validate — but only if the validated value carries a *refined type*. An unrefined `String` invites every downstream caller to re-check or forget. |
 | "A `Boolean` flag is fine" | Two booleans encode four states; usually one or two are illegal. An `enum` encodes exactly the legal ones and the compiler checks every match. |
 | "Both ids are just `UUID`s" | Then the compiler can't stop you passing them swapped — the bug is corrupted data, not a type error. Distinct newtypes cost one line each. |
-| "It's only used once" | Then leave it plain — precision has a cost (pattern 6). Add the type when the value crosses a boundary or is branched on, not reflexively. |
+| "It's only used once" | Then leave it plain — precision has a cost (pattern 7). Add the type when the value crosses a boundary or is branched on, not reflexively. |
 | "`sealed trait` is what I always write" | In Scala 3 a closed ADT is an `enum` — and enums express GADTs and variance too. Keep `sealed trait` only where an enum can't reach: empty phantom markers (no cases) or leaves that must live in separate files. |
 | "Strings serialize and log more easily" | A refined newtype serializes through one `given` and logs through `Show`; the convenience is a one-time cost, the safety is at every call site. |
 
