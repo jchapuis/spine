@@ -31,7 +31,7 @@ def candidate_paths(text):
 
 
 def main():
-    manifest = [json.loads(l) for l in (HERE / "real/candidates.manifest.jsonl").read_text().splitlines()]
+    manifest = [json.loads(l) for l in (HERE / "real/candidates.manifest.jsonl").read_text(encoding="utf-8").split("\n") if l.strip()]
     candidates = list(candidate_paths((HERE / "real/candidates.txt").read_text()))
     if len(manifest) != len(candidates):
         raise SystemExit(f"manifest has {len(manifest)} entries but candidates.txt has {len(candidates)} blocks")

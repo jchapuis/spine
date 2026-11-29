@@ -78,6 +78,7 @@ A quick `rg <constantName>` or `rg <oldValue>` across the repo will surface mism
 ### D. New components
 
 - **New presenter / service / non-trivial pure function → smoke test in the same PR.**
+- **Same shape as its siblings** — a new reducer, behavior, algebra, repository or suite follows two existing ones of its kind (`reuse-first#follow-the-shape-of-its-siblings`).
 - **One file per top-level class** (Scala convention) — filename matches the principal type; split multi-class files. Cross-link to `scala`.
 
 ### E. Necessity audit — everything in the diff earns its place

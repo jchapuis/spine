@@ -40,7 +40,7 @@ shell starts in the session's main checkout, and it has reviewed that checkout's
 The reviewer then dropped the result and fell back on a quick read of its own, which looked like a
 clean review. So for a worktree target, take the diff out of the reviewer's hands:
 - Write the target diff to a file yourself first:
-  `git -C <path> diff <base>..<head> > <scratchpad>/ck-<head>.diff`.
+  `git -C <path> diff <base>...<head> > <scratchpad>/ck-$(git -C <path> rev-parse --short <head>).diff`.
 - Pass that file to Agent 1. Tell it the diff file is the target, and that it reads full files from
   `<path>` by absolute path.
 - When the reports come back, check that every code-review finding names a file and a line in the

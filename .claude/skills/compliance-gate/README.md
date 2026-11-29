@@ -16,6 +16,8 @@ compliance-gate/
     kev-serve                           # POSIX shell, serves the local kev model abide queries
     abide-enable                        # POSIX shell, turns abide's per-edit checks on in a project
     abide-serena                        # Node, replays serena MCP edits to abide as Write calls
+    abide-ensure                        # POSIX shell, wraps abide's hooks: enables abide in a new worktree on its first edit
+    abide-stats                         # POSIX shell, totals of abide's checks from every project's events log
   src/                                  # Scala-CLI source
     ComplianceGate.scala                # main + @main entry (mainargs)
     Diff.scala                          # git diff parsing
@@ -28,10 +30,9 @@ compliance-gate/
   project.scala                         # Scala-CLI directives (deps, compiler flags)
   rules/
     scalafix/                           # custom Scalafix rules (Phase C)
-      NoFinalCaseClass.scala
-      CatsBeforeIronWildcard.scala
-      LaminarRequireDistinctOnPrimitive.scala
-      MonocleNoExplicitLensConstruction.scala
+      NoComments.scala
+      NoLocalTypeAscription.scala
+      OneTopLevelTypePerFile.scala
   schema/
     skill-frontmatter.schema.json       # JSON Schema for the YAML extension
   templates/
@@ -39,7 +40,7 @@ compliance-gate/
   fixtures/
     <rule-id>/
       bad.scala
-      good.scala
+      good.scala                        # or bad/ and good/ directories for a rule about whole files
 ```
 
 ## How to add a mechanical rule
@@ -219,10 +220,11 @@ Once per project:
   and hands the change to abide as a `Write`; a rename's other files come from a `git stash create` snapshot
 - points abide at kev in `~/.abide/.env`, with a placeholder key, because kev needs none
 - installs a `post-checkout` git hook that runs `abide-enable` on every new `git worktree add` of that repository
+- runs every hook command through `abide-ensure`, which enables abide in a worktree of the project on its first edit:
+  worktrees made by the Agent tool's `isolation: worktree` never run `post-checkout`
 
-abide reads the rubric from the root of the checkout that holds the edited file, so a worktree without the rubric
-link is silently unchecked. The `post-checkout` hook covers worktrees created after enabling; for ones that already
-exist, run `abide-enable` on each (`git worktree list`). Edits made through a shell command rather than the agent's
+abide reads the rubric from the root of the checkout that holds the edited file. The `post-checkout` hook and
+`abide-ensure` link it into every worktree of an enabled project. Edits made through a shell command rather than the agent's
 edit tools never reach the per-edit hook — only the pre-commit gate sees them.
 
 **Do not run `abide init` or `abide login`.** Besides the hooks above, `init` installs a SessionStart hook that asks

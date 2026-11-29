@@ -23,12 +23,12 @@ mechanical_checks:
     files_must_import: ['com\.raquo\.laminar']
     message: 'Frontend (Laminar) code must not import from the server-side `api` package — wire-shape DTOs belong in `shared/model`'
     references: ['server-architecture#dto-ownership']
-  - id: server-architecture.model-imports-layer
+  - id: server-architecture.model-imports-upper-layer
     tool: ripgrep
     severity: error
-    pattern: '^import\s+\S+\.(alg|services|repositories)\.'
+    pattern: '^import\s+\S+\.(alg|services?|repositor(y|ies))\.'
     paths: ['**/src/main/**/model/**/*.scala']
-    message: 'Model types depend only on other model types, shared types and libraries — move the imported type into `model/` instead of importing it from `alg`, `services` or `repositories`'
+    message: 'Model types depend only on other model types, shared types and libraries — move the imported type into `model/` instead of importing it from `alg`, `service(s)` or `repository`/`repositories`'
     references: ['server-architecture#dependency-matrix']
 ---
 
@@ -103,7 +103,7 @@ def fetchAccount(id: AccountId): F[Either[AccountError, Account]] =
 
 A generic `wrapServiceError` extension (parameterized over any error supertype) is a good candidate when this pattern recurs across algebras.
 
-**One error channel: algebras raise, the logic layer materializes.** Where the project uses cats-mtl (see `cats-mtl-typed-errors`), an algebra method takes `(using RaiseIO[E])` and returns the plain success type; the Tapir logic layer is the one boundary that turns it into `IO[Either[String, A]]` (in gritmaps, `allowAsEither(...)(toMessage)` and the other helpers in `CatsHelpers.scala`). An algebra returning `IO[Either[...]]` is the outlier, unless it belongs to a family that consistently does (the routing/scoring orchestrators). Raise a typed ADT when a caller branches on it; raise a `String` when the error is only a reason the caller renders. Don't invent a public error ADT nothing branches on.
+**One error channel: algebras raise, the logic layer materializes.** Where the project uses cats-mtl (see `cats-mtl-typed-errors`), an algebra method takes `(using Raise[IO, E])` (gritmaps aliases it `RaiseIO[E]`) and returns the plain success type; the Tapir logic layer is the one boundary that turns it into `IO[Either[String, A]]` (in gritmaps, `allowAsEither(...)(toMessage)` and the other helpers in `CatsHelpers.scala`). An algebra returning `IO[Either[...]]` is the outlier, unless it belongs to a family that consistently does (the routing/scoring orchestrators). Raise a typed ADT when a caller branches on it; raise a `String` when the error is only a reason the caller renders. Don't invent a public error ADT nothing branches on.
 
 **Background processes are Behaviors.** A poller, queue drain or scheduler is a `class XxxBehavior(using deps, focusedConfig)` in a `behaviors/` package, not a `runOnce` on an algebra and not a bespoke fs2 `awakeEvery` loop. Only `def start: Resource[IO, Fiber[IO, Throwable, Nothing]]` is public: acquire starts `pollingLoop` (`(poll >> IO.sleep(period)).foreverM`), release cancels and joins the fiber and logs its outcome. `poll` is one private tick that handles its own errors so the loop survives. The Behavior uses the algebra; the algebra knows nothing of the loop. Test it through `start` with `cats.effect.testkit.TestControl` (one virtual tick), never by exposing `poll`.
 

@@ -5,8 +5,8 @@
 #
 # abide reads the rubric from the root of the checkout that holds the edited file. A worktree created by the
 # Agent tool's `isolation: worktree` never runs git's post-checkout hook, so abide-enable never ran there and every
-# edit in it went unchecked. This runs abide-enable on the first edit or turn in any checkout that lacks the
-# rubric link, before abide's own hook, so that first edit is already checked.
+# edit in it went unchecked. This runs abide-enable on the first edit or turn in a worktree of an enabled checkout that lacks
+# the rubric link, before abide's own hook, so that first edit is already checked.
 set -u
 
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
@@ -21,7 +21,11 @@ if [ -n "$TARGET" ]; then
   DIR=$TARGET
   while [ ! -d "$DIR" ] && [ "$DIR" != "/" ]; do DIR=$(dirname -- "$DIR"); done
   ROOT=$(git -C "$DIR" rev-parse --show-toplevel 2>/dev/null)
-  if [ -n "$ROOT" ] && [ ! -e "$ROOT/.abide/rubric.json" ]; then
+  COMMON=$(git -C "$DIR" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)
+  MAIN=${COMMON%/.git}
+  # Only a worktree of a checkout that already has abide on: an edit in an unrelated repo must not install hooks there.
+  if [ -n "$ROOT" ] && [ "$ROOT" != "$MAIN" ] && [ -e "$MAIN/.abide/rubric.json" ] \
+    && [ ! -e "$ROOT/.abide/rubric.json" ] && [ ! -L "$ROOT/.abide/rubric.json" ]; then
     "$SCRIPT_DIR/abide-enable" "$ROOT" >/dev/null 2>&1
   fi
 fi

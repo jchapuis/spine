@@ -17,7 +17,7 @@ object RerouteOutcome:
 
 trait RouteLineage
 
-object Helpers:
+object RouteFormatting:
   def describe(outcome: RerouteOutcome): String = outcome.toString
 
 type Meters = Meters.T
@@ -25,4 +25,4 @@ object Meters extends RefinedType[Double, Positive]
 
 type Seconds = Double
 
-type UnusedFormat = Match["^[0-9]+$"]
+type DigitFormat = Match["^[0-9]+$"]

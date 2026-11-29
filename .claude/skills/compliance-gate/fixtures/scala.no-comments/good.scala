@@ -7,5 +7,5 @@ def reportHeader: String = "Report"
 
 case class ReportConfig(
     /** Rows per page: one screen on a phone without scrolling. */
-    pageSize: Int = 20
+    pageSize: Int
 )

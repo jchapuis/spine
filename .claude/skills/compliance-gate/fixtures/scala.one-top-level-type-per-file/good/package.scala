@@ -1,6 +1,6 @@
 package compliancegate
 
 package object fixtures:
-  type Meters = Double
-  type Seconds = Double
-  case class Point(lat: Double, lon: Double)
+  type Latitude = Double
+  type Longitude = Double
+  case class GeoPoint(latitude: Latitude, longitude: Longitude)

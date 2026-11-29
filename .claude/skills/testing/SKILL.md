@@ -13,7 +13,7 @@ mechanical_checks:
   - id: testing.json-string-parsed
     tool: ripgrep
     severity: warning
-    pattern: 'parse\(\s*s?"""\s*\{|decode\[[^\]]+\]\(\s*s?"""\s*\{'
+    pattern: 'parse\(\s*s?"""\s*\{|decode\[(?:[^\[\]]|\[[^\]]*\])+\]\(\s*s?"""\s*\{'
     paths: ['**/src/test/**/*.scala', '**/src/it/**/*.scala']
     message: 'Build expected JSON with circe-literal `json"""…"""` (compile-checked, typed interpolation); parse raw text only when the test is about parsing it'
     references: ['testing#expected-json']

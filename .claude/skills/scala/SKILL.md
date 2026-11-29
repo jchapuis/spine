@@ -9,21 +9,21 @@ mechanical_checks:
   - id: scala.lambda-rematches-parameter
     tool: ripgrep
     severity: error
-    pattern: '\b(\w+)\s*=>\s*\1\s+match\b'
+    pattern: '(?<!\bcase\s)\b(\w+)\s*=>\s*\1\s+match\b'
     paths: ['**/*.scala']
     message: 'A lambda that only matches its parameter is `f: case … => …` (pattern-matching anonymous function after the colon), not `x => x match`'
     references: ['scala#syntax--braceless-scala-3-only']
   - id: scala.boolean-not-named-as-test
     tool: ripgrep
     severity: warning
-    pattern: '^\s*(override\s+)?(private\s+)?(lazy\s+)?(def|val)\s+(?!(is|has|can|should|may|must|are|was|were|does|did|needs|will)[A-Z(:\s])(?![a-z]+s[A-Z(:\s])[a-z]\w*(\([^)]*\))?\s*:\s*Boolean\b'
+    pattern: '^\s*(override\s+)?(private\s+)?(lazy\s+)?(def|val)\s+(?!(is|has|can|should|may|must|are|was|were|does|did|needs|will|non)[A-Z(:\s])(?!(forall|exists|contains|equals|eqv|neqv|matches)\b)(?![a-z]+s[A-Z(:\s])[a-z]\w*(\([^)]*\))?\s*:\s*Boolean\b'
     paths: ['**/src/main/**/*.scala']
     message: 'A Boolean reads as a test: `is`/`has`/`can`/`should` prefix or a verb predicate (`contains`, `supersedes`): `isQueued`, not `queued`'
     references: ['scala#naming']
   - id: scala.action-named-as-participle
     tool: ripgrep
     severity: warning
-    pattern: '^\s*(override\s+)?(private\s+)?def\s+[a-z]+(ed|en)\b[^=]*\)\s*:\s*(IO|F)\['
+    pattern: '^\s*(override\s+)?(private\s+)?def\s+(?!(feed|need|seed|speed|embed|breed|proceed|exceed|succeed|shed|bleed)\b)[a-z]+(ed|chosen|written|taken|driven|ridden|seen|broken|hidden|frozen|spoken|forgotten|eaten|fallen|shown|known|drawn|grown|thrown)\b[^=]*\)\s*:\s*(IO|F)\['
     paths: ['**/src/main/**/*.scala']
     message: 'A method that does work is named for the work, as an imperative verb phrase (`routeToFinish`, `searchWaysToFinish`), never a bare past participle (`routed`, `searched`): the participle reads as a value and hides that something runs'
     references: ['scala#naming']
@@ -84,7 +84,7 @@ mechanical_checks:
     tool: scalafix
     severity: warning
     rule: 'NoComments'
-    message: 'No code comments — name things expressively. Scaladoc, block, and line comments are all flagged; only scala-cli directives (`//>`) are allowed'
+    message: 'No code comments — name things expressively. Scaladoc, block, and line comments are all flagged; only scala-cli directives (`//>`) and Scaladoc on the fields of a `*Config` case class are allowed'
     references: ['scala#comments']
   - id: scala.cats-syntax-all-import
     tool: ripgrep
@@ -198,16 +198,17 @@ codec.mapDecode:
 ---
 
 ### Naming
-- **Actions are verbs, values are nouns.** A method that does work (an effect, a search, a routing call, scoring, choosing between options) is named with an imperative verb phrase that says what it does and to what: `routeToFinish(position, finish)`, `searchWaysToFinish(plan)`, `chooseWayBack(candidates)`. Never a bare past participle (`routed`, `searched`, `segmented`, `chosen`): it reads like a value someone already computed, so the reader can't see where the work happens. A value or a field is a noun phrase that says what it holds (`placedStep`, not `placed`). A method that only returns a copy with fields set is a setter, and reads `withX`, naming the field it sets: `sound.withLandingRequestedAt(at)`, `sound.withPlayingClip(None)`, `tracking.withSensorFeeds(sample)`. Not a verb (`requestLanding` reads as if it did more), and not a participle (`landingRequested`). Verbs stay for methods that compute or decide. Participles stay for facts already reported, such as events and ADT cases (`TargetEvent.ReachedBand`, `SoundInput.ClipEnded`).
+- **Actions are verbs, values are nouns.** A method that does work (an effect, a search, a routing call, scoring, choosing between options) is named with an imperative verb phrase that says what it does and to what: `routeToFinish(position, finish)`, `searchWaysToFinish(plan)`, `chooseWayBack(candidates)`. Never a bare past participle (`routed`, `searched`, `segmented`, `chosen`): it reads like a value someone already computed, so the reader can't see where the work happens. A value or a field is a noun phrase that says what it holds (`placedStep`, not `placed`).
+- **A copy-with-fields method is a `withX` setter,** naming the field it sets: `sound.withLandingRequestedAt(at)`, `tracking.withSensorFeeds(sample)`. Not a verb (`requestLanding` reads as if it did more), and not a participle (`landingRequested`). Verbs stay for methods that compute or decide.
+- **Participles are for facts already reported,** such as events and ADT cases (`TargetEvent.ReachedBand`, `SoundInput.ClipEnded`), never for types or values that stand for a thing (`Scheduled` for a cue that is due is `DueCue`).
 - **A function that searches says so.** If it looks through data and may find nothing, its name starts with `search` and it returns an `Option`: `course.searchForPointNear(fix, from, margin)`, `searchCourseAhead(from, fix)`, `location.searchForReachableCoursePoint(fix)`. Not `locate`, `matchNear`, `rejoinPlacement`: those hide that a search runs and that it can come back empty. The name still says what comes back: a search returning a verdict is not `searchForNextLocation`.
-- **Name what is returned, and relative to what — never a bare relation word.** `near`, `along`, `beside`, `within`, `placed`, `match` describe a relation, not a thing; on their own they leave the reader guessing what is near what. `location.searchForReachableCoursePoint(fix)`, not `matchNear(progress, fix)`; `distanceFromStart`, not `alongCourse`; `firstSegmentWithin`, not `firstInReach`.
+- **Name what is returned, and relative to what — never a bare relation word.** `near`, `along`, `beside`, `within`, `placed`, `match` describe a relation, not a thing; on their own they leave the reader guessing what is near what. `location.searchForReachableCoursePoint(fix)`, not `matchNear(progress, fix)`; `distanceFromStart`, not `alongCourse`; `firstSegmentWithin`, not `firstInReach`. A query says what it returns: `earliestSpeechAt`, not `notBefore` — not before what?
 - **Name the domain thing, not how it was produced.** `CourseLocation(progress, locatedAt)`, not `PlacedProgress`. A field holding it takes the type's noun (`location: CourseLocation`), so the type and the field never tell two stories.
 - **A query on a value is an extension in `<Type>Ops`**, so the call site reads as a phrase with the subject first: `location.searchForReachableCoursePoint(fix)` in `object CourseLocationOps: extension (location: CourseLocation)`, its context as `using` parameters. Not a reducer-private helper taking the value as its first argument.
 - **Parameters that always travel together become one type, named for what it bounds.** `CourseSearchMargin(sideways, ahead)`, not two loose `DistanceMeters`, and not a bare `Margin` — margin of what?
 - **No bare generic nouns** — `Margin`, `Source`, `Result`, `Data`, `Info`, `Item`, `Context`, `Helper`. Qualify them with the domain (`CourseSearchMargin`, `RerouteFailure`), or pick the word that says what the thing is.
 - **An enum's name must hold for every case.** Read each `Enum.Case` aloud: `FixCheckedAgainstCourse.OffCourseConfirmed` reads true; `FixLocatedBy.OffCourseConfirmed` is false for the four cases where the fix was *not* located. Name the enum for what all its values are (a verdict, a state, an outcome), and each case for what distinguishes it: `OffCourseAwaitingConfirmation`, not `OutsideUnconfirmed` — outside of what?
 - **A `Boolean` reads as a test.** A `def`/`val` returning `Boolean` starts with `is`/`has`/`can`/`should`, or is a verb predicate (`contains`, `exists`, `supersedes`): `isPrepareImminent`, not `prepareImminent`; `isAudible`, not `audible`.
-- **A query says what it returns.** `earliestSpeechAt`, not `notBefore` — not before what?
 - **No coined metaphors.** A name that only means something to whoever coined it (`rearm`, `live`, `heard`, `carried`, `admitted`, `LockedIn`, `isLanding`) gets the literal word: `unsent`, `isBandEntry`, `ReachedBand`. Test: would a reader new to the code know what it holds or does from the name alone, without its body?
 - **No near-identical names for different things.** `EarlyCall` beside `EarlyTurnCall` for two unrelated concepts makes every reader stop; name each for what distinguishes it (`EarlyCallConfig`, `EarlyCallAudibility`).
 - **Match the vocabulary of the siblings.** A key type for the `Effort*` cues is `EffortCueKind`, not `StepCueKind`: one concept, one word, across the package.
@@ -239,7 +240,6 @@ rectangle(left = startX, top = startY, right = endX, bottom = endY)
 - **Config values in comments or docs** — quoting a default or threshold in prose drifts silently when the config changes (see `refactor-completeness`).
 - **Scaladoc** — most of it restates what the signature already says. A doc line that says what the types say is noise; if it says something the types can't, it belongs in the README.
 - **Comments describing code that doesn't exist** — placeholders like "soon filled with X" or workflow comments for steps that were never added.
-
 
 Where explanations belong instead:
 - **Prose explanations go in the global README** — not inline, and not a standalone document per topic. Rationale, measurements and "why not the obvious alternative" are written there, concise, with a mermaid or ASCII diagram where a flow or structure is involved; the code carries at most a pointer to the README section.
@@ -360,25 +360,25 @@ When an `object` — top-level or companion — accumulates three or more `priva
 Don't apply when the object is a pure stateless utility (no shared parameters to capture), when only one or two helpers exist (not enough threading to justify the structure), or when only a subset of the helpers share the parameters and the others would have to be wedged in artificially.
 
 ```scala
-// Bad — three private defs thread (state, config) across the bundle
+// Bad — three private defs thread (state, labels) across the bundle
 object Widget:
-  def apply(state: Var[Int], config: Config): HtmlElement =
-    div(header(state, config), body(state, config), footer(state, config))
+  def apply(state: Var[Int], labels: WidgetLabels): HtmlElement =
+    div(header(state, labels), body(state, labels), footer(state, labels))
 
-  private def header(state: Var[Int], config: Config) = ...
-  private def body(state: Var[Int], config: Config) = ...
-  private def footer(state: Var[Int], config: Config) = ...
+  private def header(state: Var[Int], labels: WidgetLabels) = ...
+  private def body(state: Var[Int], labels: WidgetLabels) = ...
+  private def footer(state: Var[Int], labels: WidgetLabels) = ...
 
 // Good — shared parameters live in class scope; companion `apply` keeps the call site clean
-class Widget private (state: Var[Int], config: Config):
+class Widget private (state: Var[Int], labels: WidgetLabels):
   def render: HtmlElement = div(header, body, footer)
   private def header = ...
   private def body = ...
   private def footer = ...
 
 object Widget:
-  def apply(state: Var[Int], config: Config): HtmlElement =
-    new Widget(state, config).render
+  def apply(state: Var[Int], labels: WidgetLabels): HtmlElement =
+    new Widget(state, labels).render
 ```
 
 The pattern shows up most often in two places: Laminar components whose helper `def`s on the surrounding `object` all take the same `Var`s / `using` context (see `laminar#component-structure`), and stateful server algebras whose private helpers all read the same injected config or dependency (see `server-architecture#algebras`).
@@ -464,7 +464,7 @@ case class Account(userId: UserId, providerToken: Option[Token], providerAthlete
 case class Account(userId: UserId)
 case class ConnectedAccount(userId: UserId, providerToken: Token, providerAthleteId: AthleteId)
 ```
-- **State types: transitions in the body, queries outside.** A state case class's body holds only the defs that return a new state (`S => S`: `ticked`, `silenced`, `withX`). Read-only queries (`isSpeaking`, `earliestSpeechAt`) are `extension (s: S)` methods in its `Ops` object, so a reader sees at a glance what can change the state.
+- **State types: transitions in the body, queries outside.** A state case class's body holds only the defs that return a new state (`S => S`: `tick(at)`, `silence`, `withPlayingClip(clip)`). Read-only queries (`isSpeaking`, `earliestSpeechAt`) are `extension (s: S)` methods in its `Ops` object, so a reader sees at a glance what can change the state.
 - **No `final case class`** — Scala 3 case classes are effectively final; the modifier is noise.
 - **No `.Default` companion constant** when parameter defaults already give the natural zero value — `Foo()` *is* the default.
 - **Closed sets are `enum`s, not `String`/`Boolean`** — model a fixed set of cases as a Scala 3 `enum`; reserve a hand-written `sealed trait` for GADTs / type-parameter refinement an enum can't express. See `types-first`.

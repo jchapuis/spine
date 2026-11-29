@@ -32,7 +32,7 @@ def git(repo, *args):
 
 def held_out():
     manifest = HERE / "real/candidates.manifest.jsonl"
-    return {json.loads(l)["sha"] for l in manifest.read_text().splitlines()}
+    return {json.loads(l)["sha"] for l in manifest.read_text(encoding="utf-8").split("\n") if l.strip()}
 
 
 def commits(repo):

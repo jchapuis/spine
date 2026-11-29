@@ -7,6 +7,8 @@
 # abide reads the rubric from the root of the checkout that holds the edited file, so a git worktree with no
 # .abide/rubric.json link gets no checks at all. Enabling a checkout therefore also installs a post-checkout git
 # hook (shared by every worktree of the repository) that re-runs this script on each `git worktree add`.
+# Worktrees that skip post-checkout (the Agent tool's `isolation: worktree`) are enabled by abide-ensure, which
+# wraps every hook command installed here, on their first edit.
 #
 # Why not `abide init`: init also installs a SessionStart hook that asks the agent to recompile the rubric whenever
 # the project's CLAUDE.md / AGENTS.md are not listed in it with matching hashes. Our rubric is hand-written and shared
@@ -42,7 +44,7 @@ ADD='.hooks.UserPromptSubmit += [{hooks: [{type: "command", command: ($cmd + " t
   | .hooks.PostToolUse += [{matcher: $serena, hooks: [{type: "command", command: ($shim + " post " + $hook), timeout: 60}]}]
   | .hooks.Stop += [{hooks: [{type: "command", command: ($cmd + " stop"), timeout: 30}]}]'
 
-TMP="$SETTINGS.tmp"
+TMP=$(mktemp "$SETTINGS.XXXXXX")
 IS_GIT=0
 git -C "$PROJECT" rev-parse --git-dir >/dev/null 2>&1 && IS_GIT=1
 WORKTREE_HOOK_MARKER="# Installed by compliance-gate/bin/abide-enable."

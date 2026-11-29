@@ -7,7 +7,7 @@ triggers:
     imports: ['com\.raquo\.laminar', 'com\.raquo\.airstream']
 
 mechanical_checks:
-  - id: laminar.from-value-unit
+  - id: laminar.use-unit-stream
     tool: ripgrep
     severity: warning
     pattern: 'EventStream\s*\.\s*fromValue\(\(\)\)'
@@ -54,7 +54,7 @@ The frontend mirrors the server's layered discipline (`server-architecture`) —
 
 - **`components/` holds only components** — things whose job is to render (`apply` returns an `HtmlElement`/`SvgElement`). A file in `components/` that is mostly data types, computation, or service calls is *not a component*: it's model + logic wearing a component's clothes.
 - **Where the rest goes**: domain data types → `model/`; business logic and orchestration → algebras/services (trait + impl, exactly as on the server); formatting/accessor helpers on a domain type → `extension` blocks next to the type; cross-cutting client services (storage, i18n, routing state) → their own service package.
-- **No viewmodel or presenter classes** — do not build an `XViewModel` that turns state into one combined view object for a page. Read-only derivations are `extension` queries on the state type, named for what they return, and each component maps the query it needs into its own signal (`state$.map(_.guidance).distinct`). One combined `view$` re-derives the whole screen on every change. (`RideViewModel` was rejected in review for exactly this, 2026-11-22.)
+- **No viewmodel or presenter classes** — do not build an `XViewModel` that turns state into one combined view object for a page. Read-only derivations are `extension` queries on the state type, named for what they return, and each component maps the query it needs into its own signal (`state$.map(_.guidance).distinct`). One combined `view$` re-derives the whole screen on every change.
 - **Local component state vs application state** — keep the two in separate classes, never mixed:
   - *Local component state* (a field's draft text, an open/closed toggle, a hover) lives with the component: `Var`s in its class scope, or, when several travel together, a named state class next to it (see *State bundles*).
   - *Application state* (anything another page, a behavior or a service reads or changes) lives in `state/` (`AppState` and its siblings), read through `XStateOps` extension queries.

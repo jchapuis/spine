@@ -11,7 +11,11 @@ class OneTopLevelTypePerFile extends SyntacticRule("OneTopLevelTypePerFile") {
   override def fix(implicit doc: SyntacticDocument): Patch = {
     val stats = topLevelStats(doc.tree)
     val constraintAliases = refinementConstraintNames(stats)
-    val declarations = stats.flatMap(typeDeclaration).filterNot(isConstraintAlias(_, constraintAliases))
+    val sealedParents = sealedTypeNames(stats)
+    val declarations = stats
+      .flatMap(typeDeclaration)
+      .filterNot(isConstraintAlias(_, constraintAliases))
+      .filterNot(isCaseOfSealedParent(_, sealedParents))
     val distinctTypes = declarations
       .groupBy(_.name)
       .values
@@ -29,7 +33,7 @@ class OneTopLevelTypePerFile extends SyntacticRule("OneTopLevelTypePerFile") {
             Diagnostic(
               id = "one-top-level-type-per-file",
               message =
-                s"Top-level ${extra.kind} `${extra.name}` shares this file with `${principal.name}` — move it to its own `${extra.name}.scala` (one top-level type per file; only a companion object, nested ADT cases and the iron `type X = X.T` + `object X` pair may share it).",
+                s"Top-level ${extra.kind} `${extra.name}` shares this file with `${principal.name}` — move it to its own `${extra.name}.scala` (one top-level type per file; only a companion object, the cases of a sealed type declared in this file and the iron `type X = X.T` + `object X` pair may share it).",
               position = extra.tree.pos
             )
           )
@@ -64,6 +68,22 @@ class OneTopLevelTypePerFile extends SyntacticRule("OneTopLevelTypePerFile") {
       .flatMap(_.templ.inits)
       .flatMap(_.tpe.collect { case name: Type.Name => name.value })
       .toSet
+
+  private def sealedTypeNames(stats: List[Stat]): Set[String] =
+    stats.collect {
+      case defn: Defn.Trait if defn.mods.exists(_.is[Mod.Sealed]) => defn.name.value
+      case defn: Defn.Class if defn.mods.exists(_.is[Mod.Sealed]) => defn.name.value
+    }.toSet
+
+  private def isCaseOfSealedParent(declaration: TypeDeclaration, sealedParents: Set[String]): Boolean = {
+    val inits = declaration.tree match {
+      case defn: Defn.Class  => defn.templ.inits
+      case defn: Defn.Object => defn.templ.inits
+      case defn: Defn.Trait  => defn.templ.inits
+      case _                 => List.empty
+    }
+    inits.exists(_.tpe.collect { case name: Type.Name => name.value }.exists(sealedParents.contains))
+  }
 
   private def isConstraintAlias(declaration: TypeDeclaration, constraintNames: Set[String]): Boolean =
     declaration.tree match {

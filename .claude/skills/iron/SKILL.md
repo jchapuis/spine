@@ -60,7 +60,7 @@ mechanical_checks:
 - Use `RefinedSubtype` for transparent subtypes — the value IS-A `Base`, passes through to APIs expecting the base type without `.value`. See `## RefinedSubtype recipe` below.
 - Use `type Alias = Base :| Constraint` for generic/shared constraints without newtype semantics.
 - Import `io.github.iltotore.iron.*` and `io.github.iltotore.iron.constraint.all.*`.
-- For library integrations, import the matching `given` instances (`iron.cats.given`, `iron.skunk.given`, `iron.circe.given`, `sttp.tapir.codec.iron.*`). A missing `Eq`/`Order` on a refined type means importing `iron.cats.given`, never summoning the base type's instance (`Eq[String].neqv(a, b)`); a refined value in a path or query takes `tapir-iron`'s codec, never a hand-written `mapDecode` around `.either`.
+- For library integrations, import the matching `given` instances (`iron.cats.given`, `iron.skunk.given`, `iron.circe.given`, `sttp.tapir.codec.iron.*`). A missing `Eq`/`Order` on a refined type means importing `iron.cats.given` (see `cats#quick-start`); a refined value in a path or query takes `tapir-iron`'s codec (see `tapir#key-rules`).
 - Use `refineEither` for runtime validation of external values; `refineUnsafe` only for values you control at the call site.
 - For **literal** values, use `apply` directly (e.g. `Email("user@example.com")`) — the macro validates at compile time. Never use `assume` for literals.
 - `assume` is only for runtime values already known to satisfy the constraint (e.g. values read back from a trusted store).
@@ -172,7 +172,7 @@ type InputId = InputId.T
 object InputId extends RefinedSubtype[UUID, Pure]
 ```
 
-`Pure` (from `io.github.iltotore.iron.constraint.all.*`) is the no-op constraint, and it is a smell on a new id whose domain has a known constraint. Provider ids are positive (`RefinedSubtype[Long, Positive]`), a hash has a format, a slug has a pattern: encode that, and when several id types share it, define one constrained type (`ProviderId`) instead of five `Pure` look-alikes. `Pure` (from `io.github.iltotore.iron.constraint.all.*`) is the no-op constraint — reach for it when the id carries no validation beyond its base type; the value is doing identity work, and identity is what the newtype protects. `RefinedSubtype` keeps the value assignable to its base `UUID` at DB / serialization boundaries while still stopping one id type from substituting for another; use `RefinedType` instead when you want the id fully opaque (must be unwrapped). See `## RefinedSubtype recipe`.
+`Pure` (from `io.github.iltotore.iron.constraint.all.*`) is the no-op constraint: use it only when the domain has no constraint beyond the base type, where the value does identity work and identity is what the newtype protects. When the domain has one, encode it: provider ids are positive (`RefinedSubtype[Long, Positive]`), a hash has a format, a slug has a pattern; and when several id types share it, define one constrained type (`ProviderId`) instead of five `Pure` look-alikes. `RefinedSubtype` keeps the value assignable to its base `UUID` at DB / serialization boundaries while still stopping one id type from substituting for another; use `RefinedType` instead when you want the id fully opaque (must be unwrapped). See `## RefinedSubtype recipe`.
 
 ## RefinedSubtype recipe
 

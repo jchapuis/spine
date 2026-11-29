@@ -10,7 +10,7 @@ mechanical_checks:
   - id: cats.explicit-instance-call
     tool: ripgrep
     severity: error
-    pattern: '\b(Eq|Order|PartialOrder|Semigroup|Monoid)\[[^\]]+\]\s*\.\s*(eqv|neqv|compare|lt|gt|lteqv|gteqv|max|min|combine)\(|summon\[(Eq|Order)\['
+    pattern: '(\b(Eq|Order|PartialOrder|Semigroup|Monoid)|summon\[(Eq|Order|PartialOrder|Semigroup|Monoid))\[(?:[^\[\]]|\[[^\]]*\])+\]\]?\s*\.\s*(eqv|neqv|compare|lt|gt|lteqv|gteqv|max|min|combine)\('
     paths: ['**/*.scala']
     message: 'Use the operator (`===`, `=!=`, `|+|`, `max`), not an explicit instance call; a refined type missing the instance needs `io.github.iltotore.iron.cats.given`, not the base type''s instance'
     references: ['cats#quick-start']
