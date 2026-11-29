@@ -2,9 +2,19 @@
   "groups": [
     {
       "id": "mech-fail-loud-unsafe",
-      "rules": ["fail-loud.no-null", "fail-loud.no-throw", "fail-loud.no-as-instance-of", "fail-loud.no-is-instance-of", "fail-loud.no-finalize", "fail-loud.from-list-unsafe"],
+      "rules": [
+        "fail-loud.no-null",
+        "fail-loud.no-throw",
+        "fail-loud.no-as-instance-of",
+        "fail-loud.no-is-instance-of",
+        "fail-loud.no-finalize",
+        "fail-loud.from-list-unsafe"
+      ],
       "when": "edit",
-      "scope": ["**/*.scala", "**/*.sc"],
+      "scope": [
+        "**/*.scala",
+        "**/*.sc"
+      ],
       "question": {
         "type": "boolean",
         "instructions": "Does this change add an unsafe escape hatch: a null value or null check, a throw, an asInstanceOf or isInstanceOf, an overridden finalize, or NonEmptyList.fromListUnsafe?",
@@ -16,9 +26,16 @@
     },
     {
       "id": "mech-fail-loud-boundary",
-      "rules": ["fail-loud.collect-string-narrow", "fail-loud.get-or-else-empty-string", "fail-loud.to-unit-sweep"],
+      "rules": [
+        "fail-loud.collect-string-narrow",
+        "fail-loud.get-or-else-empty-string",
+        "fail-loud.to-unit-sweep"
+      ],
       "when": "edit",
-      "scope": ["**/*.scala", "**/*.sc"],
+      "scope": [
+        "**/*.scala",
+        "**/*.sc"
+      ],
       "question": {
         "type": "boolean",
         "instructions": "Does this change paper over a dynamic value: getOrElse(\"\") on an optional value, a collect { case s: String => s } that silently drops values of other types, or repeated .toUnit(...) calls extracting units from a duration?",
@@ -30,37 +47,65 @@
     },
     {
       "id": "mech-iron-invariants",
-      "rules": ["iron.no-require", "iron.no-apply-unsafe", "iron.no-refine-unsafe", "iron.assume-on-literal-string", "iron.bare-id-alias", "types-first.require-for-invariant"],
+      "rules": [
+        "iron.no-require",
+        "iron.no-apply-unsafe",
+        "iron.no-refine-unsafe",
+        "iron.assume-on-literal-string",
+        "iron.bare-id-alias",
+        "types-first.require-for-invariant"
+      ],
       "when": "edit",
-      "scope": ["**/*.scala", "**/*.sc"],
+      "scope": [
+        "**/*.scala",
+        "**/*.sc"
+      ],
       "question": {
         "type": "boolean",
-        "instructions": "Does this change check a domain invariant unsafely instead of with a refined type: a require(...), .applyUnsafe, .refineUnsafe, .assume on a string literal, or a domain id declared as a bare alias of a primitive (type UserId = UUID)?",
+        "instructions": "Does this change check a domain invariant unsafely instead of with a refined type: a require(...), .applyUnsafe, .refineUnsafe, .assume on a string literal, a domain id declared as a bare alias of a primitive (type UserId = UUID), or an id declared as RefinedSubtype[Long, Pure] / [Int, Pure] / [String, Pure] with no constraint?",
         "criteria": {
-          "true": "require(amount > 0); Port.applyUnsafe(n); s.refineUnsafe[Email]; \"abc\".assume[Slug]; type OrderId = UUID",
-          "false": "an Iron refined type built with its constructor for literals or .option/.either at a boundary; object OrderId extends RefinedSubtype[UUID, Pure]"
+          "true": "require(amount > 0); Port.applyUnsafe(n); s.refineUnsafe[Email]; \"abc\".assume[Slug]; type OrderId = UUID; object InvoiceId extends RefinedSubtype[Long, Pure]",
+          "false": "an Iron refined type built with its constructor for literals or .option/.either at a boundary; .assume on a computed value (Latitude.assume(rounded(lat))); object OrderId extends RefinedSubtype[UUID, Pure]; RefinedSubtype[Long, Positive]"
         }
       }
     },
     {
       "id": "mech-scala-imperative",
-      "rules": ["scala.no-var", "scala.no-return", "scala.no-while", "types-first.prefer-enum-over-sealed"],
+      "rules": [
+        "scala.no-var",
+        "scala.no-return",
+        "scala.no-while",
+        "types-first.prefer-enum-over-sealed"
+      ],
       "when": "edit",
-      "scope": ["**/*.scala", "**/*.sc"],
+      "scope": [
+        "**/*.scala",
+        "**/*.sc"
+      ],
       "question": {
         "type": "boolean",
-        "instructions": "Does this change use imperative or pre-Scala-3 constructs: a var, a return statement, a while loop, or a sealed trait with case classes where a Scala 3 enum would do?",
+        "instructions": "Does this change use imperative or pre-Scala-3 constructs: a var, a return statement, a while loop, or a sealed trait or sealed abstract class where a Scala 3 enum is the form for a closed set? Only the Scala keywords count, not the words in a string, a test name or an identifier, and an enum is the compliant form.",
         "criteria": {
           "true": "var total = 0; return None inside a method; while i < n do ...; sealed trait Status with case objects Active/Closed",
-          "false": "vals with fold/traverse/recursion; an expression as the method result; enum Status { case Active, Closed }; a sealed trait used as an empty marker or phantom type"
+          "false": "vals with fold/traverse/recursion; an expression as the method result; enum Status { case Active, Closed } or enum Kind(val label: String); test(\"keeps the lock while a request is in flight\"); returnParam, variance"
         }
       }
     },
     {
       "id": "mech-scala-modifiers",
-      "rules": ["scala.no-final-case-class", "scala.no-final-def", "scala.no-final-class", "scala.no-qualified-private", "scala.default-companion-name", "scala.no-nowarn"],
+      "rules": [
+        "scala.no-final-case-class",
+        "scala.no-final-def",
+        "scala.no-final-class",
+        "scala.no-qualified-private",
+        "scala.default-companion-name",
+        "scala.no-nowarn"
+      ],
       "when": "edit",
-      "scope": ["**/*.scala", "**/*.sc"],
+      "scope": [
+        "**/*.scala",
+        "**/*.sc"
+      ],
       "question": {
         "type": "boolean",
         "instructions": "Does this change add a modifier or annotation the project forbids: final on a case class, class or def, a qualified private[pkg]/protected[pkg], a .Default value on a companion, or a @nowarn annotation?",
@@ -72,37 +117,63 @@
     },
     {
       "id": "mech-scala-syntax",
-      "rules": ["scala.lambda-brace", "scala.if-paren-brace", "scala.no-comments", "scala.cats-syntax-all-import", "scala.no-tuple-positional"],
+      "rules": [
+        "scala.lambda-brace",
+        "scala.if-paren-brace",
+        "scala.no-comments",
+        "scala.cats-syntax-all-import",
+        "scala.no-tuple-positional"
+      ],
       "when": "edit",
-      "scope": ["**/*.scala", "**/*.sc"],
+      "scope": [
+        "**/*.scala",
+        "**/*.sc"
+      ],
       "question": {
         "type": "boolean",
-        "instructions": "Does this change break the project's Scala 3 syntax style: a braced lambda (.map { x => ...}), a parenthesised braced if, a code comment, an import of cats.syntax.all.*, or positional tuple access (._1, ._2)?",
+        "instructions": "Does this change break the project's Scala 3 syntax style: a braced lambda (.map { x => ...}), a parenthesised braced if, a code comment (Scaladoc on the fields of a *Config case class is allowed), an import of cats.syntax.all.*, or positional tuple access (._1, ._2)?",
         "criteria": {
-          "true": "xs.map { x => f(x) }; if (ok) { a } else { b }; // explain; import cats.syntax.all.*; pair._1",
-          "false": "xs.map: x => f(x); if ok then a else b; no comments (scala-cli //> directives are fine); import cats.syntax.traverse.*; val (left, right) = pair"
+          "true": "xs.map { x => f(x) }; if (ok) { a } else { b }; // explain; /** doc */ on a method or a non-config class; import cats.syntax.all.*; pair._1",
+          "false": "xs.map: x => f(x); if ok then a else b; no comments (scala-cli //> directives are fine); /** what the value means */ on a field of RetryConfig; import cats.syntax.traverse.*; string interpolation ${x}; val (left, right) = pair"
         }
       }
     },
     {
       "id": "mech-scala-ascriptions",
-      "rules": ["scala.private-val-type-ascription", "scala.private-def-return-type", "scala.no-local-type-ascription"],
+      "rules": [
+        "scala.private-val-type-ascription",
+        "scala.private-def-return-type",
+        "scala.no-local-type-ascription"
+      ],
       "when": "edit",
-      "scope": ["**/*.scala", "**/*.sc"],
+      "scope": [
+        "**/*.scala",
+        "**/*.sc"
+      ],
       "question": {
         "type": "boolean",
-        "instructions": "Does this change add a type ascription that inference already handles: on a private or protected val, the return type of a private or protected def, or a local val/var/def inside a method?",
+        "instructions": "Does this change add a type ascription that inference already handles: on a private or protected val, the return type of a private or protected def, or a local val/var/def inside a method? Ascriptions on public or override members, parameters and case-class fields are fine.",
         "criteria": {
           "true": "private val limit: Int = 10; private def total(xs: List[Money]): Money = ...; inside a method val count: Int = xs.size",
-          "false": "ascriptions on public API members; a recursive def that needs its return type; private val limit = 10"
+          "false": "def apply(...): Either[Failure, Order] on a public member; override def name: String; case-class fields and parameters; a recursive def that needs its return type; an expression ascription ${n: Int}; private val limit = 10"
         }
       }
     },
     {
       "id": "mech-effects",
-      "rules": ["cats-effect-io.effectful-time", "cats-effect-io.no-unsafe-run", "cats-effect-io.no-unsafe-global-import", "cats-mtl-typed-errors.recover-in-mtl-scope", "fs2.no-unbounded-par-eval-map", "skunk.session-single-in-prod"],
+      "rules": [
+        "cats-effect-io.effectful-time",
+        "cats-effect-io.no-unsafe-run",
+        "cats-effect-io.no-unsafe-global-import",
+        "cats-mtl-typed-errors.recover-in-mtl-scope",
+        "fs2.no-unbounded-par-eval-map",
+        "skunk.session-single-in-prod"
+      ],
       "when": "edit",
-      "scope": ["**/*.scala", "**/*.sc"],
+      "scope": [
+        "**/*.scala",
+        "**/*.sc"
+      ],
       "question": {
         "type": "boolean",
         "instructions": "Does this change misuse effects: reading the clock directly (Instant.now, System.currentTimeMillis), unsafeRun* outside the app entry point, importing cats.effect.unsafe.implicits.global, an IO-level recover inside a cats-mtl Handle.allow scope, an unbounded parEvalMapUnbounded, or Session.single in production code?",
@@ -114,9 +185,17 @@
     },
     {
       "id": "mech-duplication",
-      "rules": ["factor-out.no-utils-object", "factor-out.repeated-numeric-literal", "factor-out.duplicate-import-block", "cats.foldleft-combine-pattern"],
+      "rules": [
+        "factor-out.no-utils-object",
+        "factor-out.repeated-numeric-literal",
+        "factor-out.duplicate-import-block",
+        "cats.foldleft-combine-pattern"
+      ],
       "when": "turn",
-      "scope": ["**/*.scala", "**/*.sc"],
+      "scope": [
+        "**/*.scala",
+        "**/*.sc"
+      ],
       "question": {
         "type": "boolean",
         "instructions": "Does this change add a duplication smell: a Utils object or file, the same numeric literal repeated instead of a named constant, an import block duplicated from another file, or foldLeft(empty)(_ |+| _) instead of combineAll?",
@@ -128,15 +207,91 @@
     },
     {
       "id": "mech-frontend",
-      "rules": ["laminar.json-stringify", "laminar.raw-set-timeout", "laminar.now-inside-combinator", "laminar.child-arrow-map-case", "waypoint.current-page-signal-map", "server-architecture.frontend-imports-api"],
+      "rules": [
+        "laminar.json-stringify",
+        "laminar.raw-set-timeout",
+        "laminar.now-inside-combinator",
+        "laminar.child-arrow-map-case",
+        "waypoint.current-page-signal-map",
+        "server-architecture.frontend-imports-api"
+      ],
       "when": "edit",
-      "scope": ["**/app/src/**/*.scala", "**/landing/**/*.scala", "**/frontend/**/*.scala", "**/ui/**/*.scala"],
+      "scope": [
+        "**/app/src/**/*.scala",
+        "**/landing/**/*.scala",
+        "**/frontend/**/*.scala",
+        "**/ui/**/*.scala"
+      ],
       "question": {
         "type": "boolean",
         "instructions": "Does this Laminar frontend change misuse the reactive model: js.JSON.stringify on an Airstream or DOM value, raw js.timers.setTimeout, .now() inside a signal combinator, child <-- signal.map { case ... } on an ADT, currentPageSignal.map to render pages, or an import from the server-side api package?",
         "criteria": {
           "true": "js.JSON.stringify(signal); js.timers.setTimeout(500)(...); a.signal.map(x => b.now() + x); child <-- page.map { case Home => ...; case Map => ... }; router.currentPageSignal.map(render); import com.acme.api.OrderDto",
           "false": "EventStream.delay / periodic; withCurrentValueOf or sample; splitMatchOne with handleCase; SplitRender; DTOs from shared/model"
+        }
+      }
+    },
+    {
+      "id": "mech-file-layout",
+      "rules": [
+        "scala.one-top-level-type-per-file",
+        "server-architecture.model-imports-upper-layer"
+      ],
+      "when": "edit",
+      "scope": [
+        "**/*.scala",
+        "**/*.sc"
+      ],
+      "question": {
+        "type": "boolean",
+        "instructions": "Does this change break the file layout: add a second top-level type (class, case class, trait, enum, type alias or standalone object) to a file that already declares one, or import from an alg, service(s) or repository package into a file under model/?",
+        "criteria": {
+          "true": "case class RouteSummary added below case class Route in Route.scala; enum Surface added to a file holding trait RoadIndex; import com.acme.alg.scoring.ScoringOutput in server/src/main/scala/com/acme/model/Route.scala",
+          "false": "the type's own companion object; enum cases nested inside the enum; an Iron type X = X.T with its object X; a file of only defs, vals, givens or extensions; a model file importing other model or shared types"
+        }
+      }
+    },
+    {
+      "id": "mech-naming-shape",
+      "rules": [
+        "scala.boolean-not-named-as-test",
+        "scala.action-named-as-participle"
+      ],
+      "when": "edit",
+      "scope": [
+        "**/*.scala",
+        "**/*.sc"
+      ],
+      "question": {
+        "type": "boolean",
+        "instructions": "Does this change declare a val or def typed Boolean whose name does not read as a test (no is/has/can/should prefix and not a verb predicate), or a def returning IO[...] or F[...] named as a bare past participle (routed, searched, chosen) instead of an imperative verb phrase?",
+        "criteria": {
+          "true": "val audible: Boolean = ...; def prepareImminent(now: Instant): Boolean; def routed(plan: Plan): IO[Route]; def chosen(candidates: List[Way]): F[Way]",
+          "false": "isAudible / hasFix / canRetry / contains / exists / supersedes typed Boolean; def routeToFinish(plan: Plan): IO[Route]; a participle on a pure value (val placedStep); Boolean case-class fields and parameters; test sources"
+        }
+      }
+    },
+    {
+      "id": "mech-library-idioms",
+      "rules": [
+        "cats.explicit-instance-call",
+        "scala.lambda-rematches-parameter",
+        "reuse-first.hand-written-codec",
+        "reuse-first.duration-to-java-at-call-site",
+        "testing.json-string-parsed",
+        "laminar.use-unit-stream"
+      ],
+      "when": "edit",
+      "scope": [
+        "**/*.scala",
+        "**/*.sc"
+      ],
+      "question": {
+        "type": "boolean",
+        "instructions": "Does this change hand-roll what the libraries or the language already say: an explicit Eq/Order/Semigroup/Monoid instance call instead of the operator, a lambda that only matches its parameter (x => x match), a hand-written Decoder.instance / Encoder.instance / Codec.string.mapDecode, instant.plus(duration.toJava) at the call site, a test parsing a raw JSON string instead of json\"\"\"...\"\"\", or EventStream.fromValue(())?",
+        "criteria": {
+          "true": "Order[Watts].compare(a, b); Monoid[Distance].combine(x, y); xs.map(step => step match ...); Decoder.instance(c => ...) in main code; now.plus(timeout.toJava); parse(\"\"\"{\"id\": 1}\"\"\") in a test; EventStream.fromValue(()).flatMapSwitch(...)",
+          "false": "a === b, a |+| b, a max b; xs.map: case Step(n) => ...; derived codecs (derives Codec, ConfiguredCodec); now + timeout via the shared extension; json\"\"\"{\"id\": 1}\"\"\"; EventStream.unit() / EventStream.delay(ms, value)"
         }
       }
     }

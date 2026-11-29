@@ -35,8 +35,10 @@ GATE = SPINE / ".claude/skills/compliance-gate/bin/compliance-gate"
 FIXTURES = SPINE / ".claude/skills/compliance-gate/fixtures"
 GROUPS = json.loads((HERE / "mechanical-groups.json").read_text())["groups"]
 GROUP_OF = {rule: g["id"] for g in GROUPS for rule in g["rules"]}
+WHEN_OF = {rule: g["when"] for g in GROUPS for rule in g["rules"]}
 AGGREGATED = {"factor-out.repeated-numeric-literal", "factor-out.duplicate-import-block"}
 PARALLEL = int(os.environ.get("LABEL_PARALLEL", "6"))
+BATCH = int(os.environ.get("LABEL_BATCH", "40"))
 
 
 def parse_blocks(text):
@@ -102,8 +104,51 @@ def run_gate(block):
         return findings
 
 
-def label(block):
-    findings = run_gate(block)
+def run_gate_batch(blocks):
+    """The gate once over many EDIT examples, each under its own top-level directory of one scratch repo.
+
+    Starting Scalafix (coursier launch + compiling the custom rules) dominates a gate run, so batching is ~20x faster.
+    Only safe for EDIT blocks: their groups' rules look at one file at a time. TURN blocks (cross-file duplication)
+    keep their own repo. Returns one findings list per block, paths relative to the block's own root.
+    """
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        git = lambda *args: subprocess.run(["git", "-C", tmp, *args], check=True, capture_output=True)
+        git("init", "-q")
+        prefix = lambda k: f"x{k:05d}"
+        for k, block in enumerate(blocks):
+            for f in block["files"]:
+                target = root / prefix(k) / f["path"]
+                target.parent.mkdir(parents=True, exist_ok=True)
+                if f["before"]:
+                    target.write_text("\n".join(f["before"]) + "\n")
+        git("add", "-A")
+        git("-c", "user.name=label", "-c", "user.email=label@local", "commit", "-q", "--allow-empty", "-m", "before")
+        for k, block in enumerate(blocks):
+            for f in block["files"]:
+                (root / prefix(k) / f["path"]).write_text("\n".join(f["after"]) + "\n")
+        git("add", "-A")
+        out = subprocess.run(
+            [str(GATE), "--diff", "staged", "--json", "--no-scalafmt", "--project-root", tmp],
+            capture_output=True, text=True,
+        )
+        if not out.stdout.strip().startswith("{"):
+            raise RuntimeError(f"gate failed on a batch of {len(blocks)}: {out.stderr[-500:]}")
+        per_block = [[] for _ in blocks]
+        cross_file = {r for g in GROUPS if g["when"] == "turn" for r in g["rules"]}   # see each other's files here
+        for finding in json.loads(out.stdout)["findings"]:
+            if finding["rule"] in cross_file:
+                continue
+            rel = finding["file"][len(tmp) + 1:] if finding["file"].startswith(tmp) else finding["file"]
+            head, _, rest = rel.partition("/")
+            if not head.startswith("x") or not head[1:].isdigit():
+                raise RuntimeError(f"finding outside any example: {finding}")
+            per_block[int(head[1:])].append({**finding, "file": rest})
+        return per_block
+
+
+def label(block, findings=None):
+    findings = run_gate(block) if findings is None else findings
     added = {f["path"]: added_lines(f["before"], f["after"]) for f in block["files"]}
     fired = sorted({
         f["rule"] for f in findings
@@ -117,27 +162,61 @@ def label(block):
     return {"kind": block["kind"], "state": state, "labels": groups, "fired": fired, "note": block["note"]}
 
 
+def label_batch(blocks):
+    try:
+        per_block = run_gate_batch(blocks)
+    except RuntimeError:
+        if len(blocks) == 1:
+            raise
+        half = len(blocks) // 2   # one unparseable example must not cost the batch: bisect down to it
+        return label_batch(blocks[:half]) + label_batch(blocks[half:])
+    return [label(b, f) for b, f in zip(blocks, per_block)]
+
+
 def label_all(blocks):
+    """Labels in input order. EDIT blocks go through the gate in batches, TURN blocks one repo each."""
+    edits = [i for i, b in enumerate(blocks) if b["kind"] == "edit"]
+    turns = [i for i, b in enumerate(blocks) if b["kind"] != "edit"]
+    chunks = [edits[i:i + BATCH] for i in range(0, len(edits), BATCH)] if BATCH > 1 else [[i] for i in edits]
+    results = [None] * len(blocks)
     with ThreadPoolExecutor(PARALLEL) as pool:
-        return list(pool.map(label, blocks))
+        for chunk, labelled in zip(chunks, pool.map(lambda c: label_batch([blocks[i] for i in c]), chunks)):
+            for i, r in zip(chunk, labelled):
+                results[i] = r
+        for i, r in zip(turns, pool.map(lambda i: label(blocks[i]), turns)):
+            results[i] = r
+    return results
+
+
+def fixture_base(rule):
+    """A realistic directory for a fixture, inside the rule's `paths` (tests, model/ or the frontend)."""
+    if GROUP_OF[rule] == "mech-frontend" or rule.startswith("laminar."):
+        return "app/src/main/scala/com/acme/ui"
+    if rule == "testing.json-string-parsed":
+        return "server/src/test/scala/com/acme/core"
+    if rule == "server-architecture.model-imports-upper-layer":
+        return "server/src/main/scala/com/acme/model"
+    return "server/src/main/scala/com/acme/core"
 
 
 def fixture_blocks():
-    """Each fixture as a new file under a realistic path: bad.scala must fire its rule's group, good.scala must not."""
+    """Each fixture as a new file under a realistic path: bad fixtures must fire their rule's group, good ones must not.
+    A rule's fixture is either bad.scala/good.scala or bad/ and good/ directories of whole files (file-level rules)."""
     cases = []
     for rule_dir in sorted(FIXTURES.iterdir()):
         rule = rule_dir.name
         if rule not in GROUP_OF:
             continue
-        frontend = GROUP_OF[rule] == "mech-frontend"
-        base = "app/src/main/scala/com/acme/ui" if frontend else "server/src/main/scala/com/acme/core"
-        for name, expected in (("bad.scala", 1), ("good.scala", 0)):
-            source = rule_dir / name
-            if source.exists():
-                block = {"kind": "edit", "note": f"{rule}/{name}",
-                         "files": [{"path": f"{base}/{rule.split('.')[-1].title().replace('-', '')}.scala",
-                                    "before": [], "after": source.read_text().splitlines()}]}
-                cases.append((rule, name, expected, block))
+        base = fixture_base(rule)
+        for name, expected in (("bad", 1), ("good", 0)):
+            single = rule_dir / f"{name}.scala"
+            sources = [(single, f"{rule.split('.')[-1].title().replace('-', '')}.scala")] if single.exists() else \
+                [(f, f.name) for f in sorted((rule_dir / name).glob("*.scala"))]
+            for source, target in sources:
+                kind = "turn" if WHEN_OF[rule] == "turn" else "edit"   # cross-file rules need a repo of their own
+                block = {"kind": kind, "note": f"{rule}/{name}/{source.name}",
+                         "files": [{"path": f"{base}/{target}", "before": [], "after": source.read_text().splitlines()}]}
+                cases.append((rule, f"{name}/{source.name}", expected, block))
     return cases
 
 

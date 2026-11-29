@@ -51,6 +51,8 @@ tools/
 .abide/finetune/synthetic/split*/
 # Mined from real project history (gritmaps is private): trains the model, never committed to this public repo
 .abide/finetune/synthetic/real-mech/
+# v5 gate-label cache: holds the mined real-history examples too
+.abide/finetune/synthetic/v5/
 .abide/finetune/synthetic/*.log
 __pycache__/
 

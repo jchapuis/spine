@@ -3,6 +3,8 @@
 
     python3 mine_real_mech.py --repos gritmaps endless endless-transaction --out synthetic/real-mech/part-1.txt
     python3 label_mechanical.py 'synthetic/real-mech/part-*.txt' synthetic/real-mech.jsonl
+    python3 mine_real_mech.py --repos gritmaps --until 2026-11-27T23:59:59 --skip-mined synthetic/real-mech/all.txt \
+        --out synthetic/real-mech/v5.txt      # v5: commits the v4 mining did not sample
 
 Only repos the owner cleared for a public model (gritmaps, endless, endless-transaction; never the TeraSol-SA ones).
 Commits in real/candidates.manifest.jsonl are skipped: they are the held-out real evaluation set.
@@ -35,8 +37,9 @@ def held_out():
     return {json.loads(l)["sha"] for l in manifest.read_text(encoding="utf-8").split("\n") if l.strip()}
 
 
-def commits(repo):
-    for line in git(repo, "log", "--no-merges", "--format=%H %P", "--", "*.scala").splitlines():
+def commits(repo, until=None, ref="HEAD"):
+    window = [f"--until={until}"] if until else []
+    for line in git(repo, "log", "--no-merges", *window, "--format=%H %P", ref, "--", "*.scala").splitlines():
         parts = line.split()
         if len(parts) == 2:
             yield parts[0], parts[1]
@@ -76,10 +79,18 @@ def block(kind, note, sections):
     return f"=== {kind}\nnote: {note}\n" + "".join(sections) + "=== END\n"
 
 
-def mine(repo_name, skip, rng, per_repo):
+def mined_shas(path):
+    """Commits an earlier mining run already sampled (its notes carry '<repo> <sha10> ...')."""
+    import re
+    return {m.group(1) for m in re.finditer(r"^note: \S+ ([0-9a-f]{10})", Path(path).read_text(), re.M)}
+
+
+def mine(repo_name, skip, rng, per_repo, until=None, mined=frozenset(), ref="HEAD"):
     repo = PROJECTS / repo_name
     edits, turns = [], []
-    for sha, parent in commits(repo):
+    for sha, parent in commits(repo, until, ref):
+        if sha[:10] in mined:
+            continue
         if sha in skip:
             continue
         files = changed_scala(repo, parent, sha)
@@ -108,10 +119,14 @@ def main():
     p.add_argument("--out", required=True)
     p.add_argument("--per-repo", type=int, default=2500, help="max EDIT blocks per repo (forward + reversed)")
     p.add_argument("--seed", type=int, default=7)
+    p.add_argument("--until", help="only commits up to this date (git log --until)")
+    p.add_argument("--skip-mined", help="an earlier mining output: skip every commit it already sampled")
+    p.add_argument("--ref", default="HEAD", help="history to walk (e.g. origin/master when the checkout lags)")
     a = p.parse_args()
     rng, skip, blocks = random.Random(a.seed), held_out(), []
+    mined = mined_shas(a.skip_mined) if a.skip_mined else frozenset()
     for name in a.repos:
-        edits, turns = mine(name, skip, rng, a.per_repo)
+        edits, turns = mine(name, skip, rng, a.per_repo, a.until, mined, a.ref)
         print(f"{name}: {len(edits)} edit blocks, {len(turns)} turn blocks")
         blocks += edits + turns
     out = Path(a.out)
