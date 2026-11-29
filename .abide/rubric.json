@@ -10,7 +10,7 @@
     }
   ],
   "thresholds": {
-    "act": 0.8,
+    "act": 1,
     "flag": 0.5
   },
   "rules": [
