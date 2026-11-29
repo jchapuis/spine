@@ -12,6 +12,7 @@ object ComplianceGate:
       @arg(doc = "Project root (default: current working directory)") projectRoot: Option[String] = None,
       @arg(doc = "Diff source: staged | workdir | branch") diff: Option[String] = None,
       @arg(doc = "Base ref override") base: Option[String] = None,
+      @arg(doc = "Limit to these changed files, relative to the project root (comma-separated)") files: Option[String] = None,
       @arg(doc = "Limit to these skill names (comma-separated)") skills: Option[String] = None,
       @arg(doc = "Skills root holding compliance-gate/SKILL.md (else env SPINE_SKILLS_ROOT, which bin/compliance-gate defaults to its own skills directory)")
       skillsRoot: Option[String] = None,
@@ -22,7 +23,7 @@ object ComplianceGate:
   ): Unit =
     val options = GateOptions(
       roots = GateRoots(projectRoot, skillsRoot),
-      selection = DiffSelection(hook, diff, base),
+      selection = DiffSelection(hook, diff, base, files.map(_.split(",").map(_.trim).filter(_.nonEmpty).map(os.RelPath(_)).toSet)),
       skills = skills,
       json = json.value,
       runScalafmt = !noScalafmt.value,
@@ -84,7 +85,7 @@ object ComplianceGate:
       case Left(error) =>
         System.err.println(s"compliance-gate: ${error.display}")
         ExitCodes.ToolError
-      case Right(files) => evaluateFiles(options, root, skillsRootResolved, skills, files.filter(file => file.isCode))
+      case Right(files) => evaluateFiles(options, root, skillsRootResolved, skills, files.filter(file => file.isCode && options.selection.covers(file)))
 
   private def evaluateFiles(
       options: GateOptions,
@@ -136,9 +137,3 @@ object ComplianceGate:
 
   def main(args: Array[String]): Unit =
     ParserForMethods(this).runOrThrow(args)
-
-object ExitCodes:
-  val Clean = 0
-  val Findings = 1
-  val ToolError = 2
-  val Disabled = 3

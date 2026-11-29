@@ -18,6 +18,8 @@ compliance-gate/
     abide-serena                        # Node, replays serena MCP edits to abide as Write calls
     abide-ensure                        # POSIX shell, wraps abide's hooks: enables abide in a new worktree on its first edit
     abide-stats                         # POSIX shell, totals of abide's checks from every project's events log
+    edit-lint                           # Python, PostToolUse: the gate's ripgrep rules on the edited file's added lines
+    turn-lint                           # Python, Stop: the whole gate on the session's edited files before a turn ends
   src/                                  # Scala-CLI source
     ComplianceGate.scala                # main + @main entry (mainargs)
     Diff.scala                          # git diff parsing
@@ -220,6 +222,10 @@ Once per project:
   and hands the change to abide as a `Write`; a rename's other files come from a `git stash create` snapshot
 - points abide at kev in `~/.abide/.env`, with a placeholder key, because kev needs none
 - installs a `post-checkout` git hook that runs `abide-enable` on every new `git worktree add` of that repository
+- adds the gate's own mechanical rules beside abide, so they never go through the model: `edit-lint` runs the ripgrep
+  rules on each edited file (milliseconds of matching, about a second with scala-cli startup) and reports what the
+  edit's added lines break; `turn-lint` runs the whole gate, Scalafix included (about 20 s), on the files the session
+  edited, when the agent tries to end its turn, and keeps the turn going once if the added lines break a rule
 - runs every hook command through `abide-ensure`, which enables abide in a worktree of the project on its first edit:
   worktrees made by the Agent tool's `isolation: worktree` never run `post-checkout`
 
