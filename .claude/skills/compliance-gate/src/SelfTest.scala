@@ -19,7 +19,7 @@ object SelfTest:
       "fixtures/present"   -> os.isDir(fixturesRoot)
     )
     val fixtureResults = if os.isDir(fixturesRoot) then runAllFixtures(checks, fixturesRoot) else List.empty
-    val allResults = ruleSetResults ++ skillsRootResults(skillsRoot) ++ fixtureResults ++ diffParserResults
+    val allResults = ruleSetResults ++ skillsRootResults(skillsRoot) ++ fixtureResults ++ diffParserResults ++ filesOptionResults
     val passed = allResults.count((_, succeeded) => succeeded)
     val failures = loadErrors ++ schemaErrors ++ allResults.collect:
       case (label, false) => label
@@ -51,6 +51,18 @@ object SelfTest:
     expectations.map: (line, expected) =>
       val parsed = Diff.parseNameStatusLine(line).toOption.map(file => file.path.toString -> file.status)
       s"diff-parse/${line.replace("\t", "<TAB>")}" -> (parsed == expected)
+
+  private def filesOptionResults =
+    val app = ChangedFile(os.RelPath("app/Main.scala"), FileStatus.Modified)
+    val expectations = List(
+      "files/covers-listed"         -> DiffSelection.parseFiles("app/Main.scala, lib/Util.scala").exists(files => DiffSelection(None, None, None, Some(files)).covers(app)),
+      "files/skips-unlisted"        -> DiffSelection.parseFiles("lib/Util.scala").exists(files => !DiffSelection(None, None, None, Some(files)).covers(app)),
+      "files/none-covers-all"       -> DiffSelection(None, None, None, None).covers(app),
+      "files/rejects-empty"         -> DiffSelection.parseFiles(" , ").isLeft,
+      "files/rejects-absolute"      -> DiffSelection.parseFiles("/etc/passwd").isLeft,
+      "files/rejects-parent"        -> DiffSelection.parseFiles("../other/Main.scala").isLeft
+    )
+    expectations.map((name, passed) => s"files-option/$name" -> passed)
 
   private def validateSchema(path: os.Path, skill: SkillFrontmatter) =
     val checks = skill.mechanicalChecks.getOrElse(List.empty)

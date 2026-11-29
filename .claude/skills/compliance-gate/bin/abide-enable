@@ -1,8 +1,9 @@
 #!/bin/sh
-# Turn on abide's per-edit rule checks in one project, against the shared spine rubric and the local kev server.
+# Turn on per-edit rule checks in one project: abide's judgment questions against the shared spine rubric and the local
+# kev server, and the gate's mechanical rules through edit-lint (each edit) and turn-lint (end of each turn).
 #
 #   abide-enable <project-dir>               link the rubric, add abide's checking hooks, point abide at kev
-#   abide-enable --uninstall <project-dir>   remove the hooks and the rubric link
+#   abide-enable --uninstall <project-dir>   remove all those hooks and the rubric link
 #
 # abide reads the rubric from the root of the checkout that holds the edited file, so a git worktree with no
 # .abide/rubric.json link gets no checks at all. Enabling a checkout therefore also installs a post-checkout git
@@ -13,7 +14,8 @@
 # Why not `abide init`: init also installs a SessionStart hook that asks the agent to recompile the rubric whenever
 # the project's CLAUDE.md / AGENTS.md are not listed in it with matching hashes. Our rubric is hand-written and shared
 # by every project, so that recompile would overwrite it. This installs only the three checking hooks (turn start,
-# after each edit, end of turn), plus the abide-serena shim so edits made through serena are checked too, in the
+# after each edit, end of turn), the abide-serena shim so edits made through serena are checked too, and the two lint
+# hooks, in the
 # project's personal .claude/settings.local.json, and keeps both that file and
 # the rubric link out of the project's git status via .git/info/exclude.
 set -eu
@@ -34,7 +36,7 @@ mkdir -p "$PROJECT/.claude"
 [ -s "$SETTINGS" ] || echo '{}' > "$SETTINGS"
 
 # Every abide entry out (its own hooks and the serena shim), whichever event it sits under; other hooks stay.
-STRIP='if .hooks then .hooks |= (with_entries(.value |= (map(.hooks |= map(select((.command // "") | test("abide-hook\\.js|abide-serena|edit-lint|turn-lint") | not))) | map(select(.hooks | length > 0)))) | with_entries(select(.value | length > 0))) else . end
+STRIP='if .hooks then .hooks |= (with_entries(.value |= (map(.hooks |= map(select((.command // "") | test("abide-hook\\.js|abide-serena|compliance-gate/bin/(edit|turn)-lint") | not))) | map(select(.hooks | length > 0)))) | with_entries(select(.value | length > 0))) else . end
   | if .hooks == {} then del(.hooks) else . end'
 # Serena's edit tools go through abide-serena, which replays each change to abide as a Write.
 # The gate's mechanical rules never go to the model: edit-lint runs its ripgrep rules on each edited file (lines the

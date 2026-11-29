@@ -21,16 +21,22 @@ object ComplianceGate:
       @arg(doc = "Skip scalafix check") noScalafix: Flag = Flag(),
       @arg(doc = "Run self-test: validate frontmatter and fixtures") selfTest: Flag = Flag()
   ): Unit =
-    val options = GateOptions(
-      roots = GateRoots(projectRoot, skillsRoot),
-      selection = DiffSelection(hook, diff, base, files.map(_.split(",").map(_.trim).filter(_.nonEmpty).map(os.RelPath(_)).toSet)),
-      skills = skills,
-      json = json.value,
-      runScalafmt = !noScalafmt.value,
-      runScalafix = !noScalafix.value,
-      selfTest = selfTest.value
-    )
-    sys.exit(performGate(options))
+    val selectedFiles = files.fold(Right(None))(raw => DiffSelection.parseFiles(raw).map(Some(_)))
+    selectedFiles match
+      case Left(error) =>
+        System.err.println(s"compliance-gate: ${error.display}")
+        sys.exit(ExitCodes.ToolError)
+      case Right(onlyThese) =>
+        val options = GateOptions(
+          roots = GateRoots(projectRoot, skillsRoot),
+          selection = DiffSelection(hook, diff, base, onlyThese),
+          skills = skills,
+          json = json.value,
+          runScalafmt = !noScalafmt.value,
+          runScalafix = !noScalafix.value,
+          selfTest = selfTest.value
+        )
+        sys.exit(performGate(options))
 
   private def performGate(options: GateOptions) =
     if sys.env.get("SPINE_GATE_DISABLE").contains("1") then
@@ -95,7 +101,8 @@ object ComplianceGate:
       changed: List[ChangedFile]
   ) =
     if changed.isEmpty then
-      if !options.json then System.err.println("compliance-gate: no Scala / Python staged — fast path")
+      if options.json then println(Report.json(List.empty))
+      else System.err.println("compliance-gate: no Scala / Python staged — fast path")
       ExitCodes.Clean
     else
       val context = ProjectContext.build(root, changed)

@@ -1,75 +1,43 @@
 #!/usr/bin/env python3
-"""Stop hook: the whole mechanical gate (ripgrep and Scalafix) on the files this session changed during the turn.
+"""Stop hook: the whole mechanical gate (ripgrep and Scalafix) on the files this session edited, before its turn ends.
 
-edit-lint records each file an edit touches, per checkout and per session. When the agent tries to end its turn, this
-runs the gate on those files and reports findings on the lines the session's changes added. A finding keeps the turn
-going (decision: block), so the agent fixes it with the code still in context; once per stop, so a finding it cannot
-fix never loops. A clean run clears the list. Edits made through a shell command are never recorded, so the
-pre-commit gate stays the backstop.
-
-    turn-lint            hook mode (stdin: Claude Code Stop payload)
+stdin is Claude Code's Stop payload. edit-lint records each edited file; this lints them, checkout by checkout, on the
+lines the working tree adds against HEAD. Findings keep the turn going once (decision: block), so the agent fixes them
+with the code still in context. On the stop after that (stop_hook_active), what is left is reported without blocking
+again, and the list is cleared either way, so a finding the agent cannot fix never loops or comes back next turn.
+Edits made through a shell command are never recorded; the pre-commit gate stays the backstop.
 """
 import json
-import subprocess
 import sys
-from pathlib import Path
 
-EDIT_LINT = Path(__file__).resolve().parent / "edit-lint"
-GATE = Path(__file__).resolve().parent / "compliance-gate"
-
-
-def load_edit_lint():
-    import importlib.machinery
-    import importlib.util
-    loader = importlib.machinery.SourceFileLoader("edit_lint", str(EDIT_LINT))
-    module = importlib.util.module_from_spec(importlib.util.spec_from_loader("edit_lint", loader))
-    loader.exec_module(module)
-    return module
-
-
-def touched_lists(session):
-    """Every checkout's list for this session: the main one and its worktrees share one git common dir."""
-    common = subprocess.run(["git", "rev-parse", "--path-format=absolute", "--git-common-dir"], capture_output=True, text=True).stdout.strip()
-    if not common or not session:
-        return []
-    return [p for p in Path(common).glob(f"**/turn-lint/{session}") if p.is_file()]
-
-
-def checkout_of(touched):
-    """A worktree's git dir names its checkout in `gitdir`; the main checkout is the parent of its .git."""
-    git_dir = touched.parent.parent
-    pointer = git_dir / "gitdir"
-    return Path(pointer.read_text(encoding="utf-8").strip()).parent if pointer.exists() else git_dir.parent
-
-
-def findings_in(edit_lint, root, files):
-    out = subprocess.run([str(GATE), "--json", "--diff", "workdir", "--no-scalafmt", "--project-root", str(root), "--files", ",".join(files)],
-                         capture_output=True, text=True)
-    if not out.stdout.strip().startswith("{"):
-        raise RuntimeError(f"compliance-gate failed in {root}: {out.stderr.strip()[-400:]}")
-    added = {f: edit_lint.added_lines(root, f) for f in files}
-    relative = lambda f: str(Path(f["file"]).relative_to(root)) if Path(f["file"]).is_absolute() else f["file"]
-    found = [{**f, "file": relative(f)} for f in json.loads(out.stdout)["findings"] if f["severity"].lower() in ("error", "warning")]
-    return [f for f in found if added.get(f["file"]) is None or f["line"] in added[f["file"]]]
+import lintlib
 
 
 def main():
     payload = json.load(sys.stdin)
-    if payload.get("stop_hook_active"):
+    session = payload.get("session_id")
+    if not session:
         return 0
-    edit_lint = load_edit_lint()
-    report = []
-    for touched in touched_lists(payload.get("session_id")):
-        root = checkout_of(touched)
-        files = sorted({line for line in touched.read_text(encoding="utf-8").split("\n") if line and (root / line).exists()})
-        findings = findings_in(edit_lint, root, files) if files else []
+    report, failures = [], []
+    for root, files in lintlib.edited_files_by_checkout(session).items():
+        try:
+            findings = lintlib.lint(root, sorted(files), with_scalafix=True)
+        except lintlib.GateFailure as failure:
+            failures.append(f"- {root}: {failure}")
+            continue
         if findings:
-            report += [f"- {root.name}/{f['file']}:{f['line']} [{f['rule']}] {f['message']}" for f in findings]
-        else:
-            touched.unlink()
-    if report:
-        print(json.dumps({"decision": "block",
-                          "reason": "compliance-gate rules broken by this turn's changes; fix them before finishing:\n" + "\n".join(report)}))
+            report.append(lintlib.described(findings, prefix=f"{root.name}/"))
+    if failures:
+        report.append("turn-lint could not check these checkouts, so their changes are unchecked:\n" + "\n".join(failures))
+    if not report or payload.get("stop_hook_active"):
+        lintlib.session_file_list(session).unlink(missing_ok=True)
+    if not report:
+        return 0
+    reason = "compliance-gate rules broken by this turn's changes; fix them before finishing:\n" + "\n".join(report)
+    if payload.get("stop_hook_active"):
+        print(reason, file=sys.stderr)
+        return 0
+    print(json.dumps({"decision": "block", "reason": reason}))
     return 0
 
 

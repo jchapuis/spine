@@ -67,7 +67,7 @@ Invoke the bundled executable:
   --project-root <project>
 ```
 
-`--diff` accepts exactly `staged | workdir | branch` (`branch` diffs `<base>...HEAD`, i.e. from the merge-base, committed work only; `workdir` diffs `HEAD` against the working tree **and lists untracked files as added**). A review of a branch *plus* its uncommitted work runs `branch` and `workdir` both: `branch` alone never sees a file that has not been committed yet. An unrecognised value exits 2 with an error — it does not fall back.
+`--files a,b` (paths relative to the project root, comma-separated) narrows the run to those files among the ones the diff selects; the `edit-lint` and `turn-lint` hooks use it. `--diff` accepts exactly `staged | workdir | branch` (`branch` diffs `<base>...HEAD`, i.e. from the merge-base, committed work only; `workdir` diffs `HEAD` against the working tree **and lists untracked files as added**). A review of a branch *plus* its uncommitted work runs `branch` and `workdir` both: `branch` alone never sees a file that has not been committed yet. An unrecognised value exits 2 with an error — it does not fall back.
 
 The rules come from the skills directory the executable itself lives in, so invoking it by its absolute path works from any checkout or worktree, inside the spine or not. `--skills-root` (or `SPINE_SKILLS_ROOT`) overrides that, and must name a directory holding `compliance-gate/SKILL.md`. A root that is not a gate skills root, a root with no rule-bearing skill, or a `--skills` name matching no skill exits 2 — an empty `findings` list always means the rules ran and found nothing.
 

@@ -1,84 +1,36 @@
 #!/usr/bin/env python3
-"""PostToolUse hook: the gate's ripgrep rules on the file an edit just changed, reporting only lines the change added.
+"""PostToolUse hook: the gate's ripgrep rules on the file an edit just changed, on the lines the change added.
 
-Reads the hook's JSON on stdin. A finding goes back to the agent at once (exit 2, the findings on stderr), so it fixes
-the code while it still has it in mind; the mechanical rules never go through the model, so their verdicts are the
-gate's own. Scalafix needs a JVM per run (about 20 s), so its rules run once per turn instead, in turn-lint, which
-lints the files recorded here.
-
-    edit-lint            hook mode (stdin: Claude Code PostToolUse payload)
+stdin is Claude Code's PostToolUse payload. Findings go back to the agent at once (exit 2, report on stderr), so it fixes
+the code while it still has it in mind; the mechanical rules never go through the model, so a verdict is the gate's
+own. The file is also recorded for turn-lint, which runs the Scalafix rules (a JVM start each, about 20 s) once per turn.
+serena's rename_symbol and safe_delete_symbol rewrite other files too; only the file they name is checked here, and the
+pre-commit gate covers the rest.
 """
 import json
-import os
-import re
-import subprocess
 import sys
-from pathlib import Path
 
-GATE = Path(__file__).resolve().parent / "compliance-gate"
-CODE_SUFFIXES = (".scala", ".sc")
-
-
-def edited_file(payload):
-    tool_input = payload.get("tool_input") or {}
-    path = tool_input.get("file_path") or tool_input.get("path")
-    if not path and tool_input.get("relative_path"):
-        path = os.path.join(payload.get("cwd") or ".", tool_input["relative_path"])
-    return Path(path).resolve() if path else None
-
-
-def git(root, *args):
-    return subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True)
-
-
-def added_lines(root, relative):
-    """Line numbers the working tree adds to this file against HEAD; every line of a file git does not track yet."""
-    if git(root, "ls-files", "--error-unmatch", relative).returncode != 0:
-        return None
-    lines = set()
-    for hunk in re.finditer(r"^@@ -\S+ \+(\d+)(?:,(\d+))? @@", git(root, "diff", "-U0", "HEAD", "--", relative).stdout, re.M):
-        start, count = int(hunk.group(1)), int(hunk.group(2) or 1)
-        lines.update(range(start, start + count))
-    return lines
-
-
-def record_touched(root, session, relative):
-    """turn-lint reads this list at the end of the turn: the files this session changed, per checkout."""
-    git_dir = git(root, "rev-parse", "--absolute-git-dir").stdout.strip()
-    if git_dir and session:
-        touched = Path(git_dir) / "turn-lint" / session
-        touched.parent.mkdir(parents=True, exist_ok=True)
-        with touched.open("a", encoding="utf-8") as out:
-            out.write(relative + "\n")
-
-
-def lint(root, relative):
-    out = subprocess.run(
-        [str(GATE), "--json", "--diff", "workdir", "--no-scalafix", "--no-scalafmt", "--project-root", str(root), "--files", relative],
-        capture_output=True, text=True,
-    )
-    if not out.stdout.strip().startswith("{"):
-        raise RuntimeError(f"compliance-gate failed on {relative}: {out.stderr.strip()[-400:]}")
-    return json.loads(out.stdout)["findings"]
+import lintlib
 
 
 def main():
     payload = json.load(sys.stdin)
-    path = edited_file(payload)
-    if path is None or path.suffix not in CODE_SUFFIXES or not path.exists():
+    path = lintlib.edited_file(payload)
+    if path is None or path.suffix not in lintlib.CODE_SUFFIXES or not path.exists():
         return 0
-    toplevel = git(path.parent, "rev-parse", "--show-toplevel").stdout.strip()
-    root = Path(toplevel)
-    if not toplevel or not (root / ".abide" / "rubric.json").exists():
+    root = lintlib.checkout_of(path)
+    if root is None or not (root / ".abide" / "rubric.json").exists():
         return 0
     relative = str(path.relative_to(root))
-    record_touched(root, payload.get("session_id"), relative)
-    added = added_lines(root, relative)
-    findings = [f for f in lint(root, relative) if f["severity"].lower() in ("error", "warning") and (added is None or f["line"] in added)]
+    lintlib.record_edited_file(payload.get("session_id"), root, relative)
+    try:
+        findings = lintlib.lint(root, [relative], with_scalafix=False)
+    except lintlib.GateFailure as failure:
+        print(f"edit-lint: the gate could not check {relative}, so this edit is unchecked: {failure}", file=sys.stderr)
+        return 2
     if not findings:
         return 0
-    report = "\n".join(f"- {relative}:{f['line']} [{f['rule']}] {f['message']}" for f in findings)
-    print(f"compliance-gate rules broken by this edit (fix them now, in this turn):\n{report}", file=sys.stderr)
+    print(f"compliance-gate rules broken by this edit (fix them now, in this turn):\n{lintlib.described(findings)}", file=sys.stderr)
     return 2
 
 

@@ -20,6 +20,7 @@ compliance-gate/
     abide-stats                         # POSIX shell, totals of abide's checks from every project's events log
     edit-lint                           # Python, PostToolUse: the gate's ripgrep rules on the edited file's added lines
     turn-lint                           # Python, Stop: the whole gate on the session's edited files before a turn ends
+    lintlib.py                          # what edit-lint and turn-lint share
   src/                                  # Scala-CLI source
     ComplianceGate.scala                # main + @main entry (mainargs)
     Diff.scala                          # git diff parsing
@@ -28,7 +29,10 @@ compliance-gate/
     Rules.scala                         # ripgrep / Scalafix / scalafmt runners
     Report.scala                        # human + JSON output (upickle)
     SkillsRoot.scala                    # skills-root resolution and validation
-    Cli.scala                           # CLI argument types
+    GateOptions.scala, GateRoots.scala, DiffSelection.scala   # parsed CLI options (`--files` parsing in DiffSelection)
+    GateError.scala, ExitCodes.scala    # errors and exit codes
+    Finding.scala, Severity.scala, ImportMatch.scala          # finding model, severities, import matching
+    SelfTest.scala                      # --self-test: frontmatter, fixtures, diff and --files parsing
   project.scala                         # Scala-CLI directives (deps, compiler flags)
   rules/
     scalafix/                           # custom Scalafix rules (Phase C)
@@ -172,7 +176,7 @@ compliance-gate --self-test
 
 This checks all frontmatter against the schema, runs every fixture pair, and exercises the diff parser and the skills-root check. Failing checks fail CI — the gate is itself gated.
 
-## Upfront enforcement (abide + kev)
+## Upfront enforcement (per-edit lint, abide + kev)
 
 The gate is a **batch** check: it runs once, late (pre-commit / `/ck` / before a PR). [abide](https://github.com/coldteadotai/abide)
 adds a **per-edit** layer that checks a curated subset of the gate's judgment rules on *every* edit a coding
@@ -181,14 +185,19 @@ by asking a decision model one yes/no question per rule. Instead of the hosted m
 [kev](https://github.com/jaredpalmer/kev) — Jared Palmer's open re-implementation of that same API — served locally,
 so no code leaves the machine and the model is ours to fine-tune.
 
+The mechanical rules never go to the model: a model guessing what a ripgrep or Scalafix rule already knows was wrong
+4 times in 5 (2026-11 measurement). Two hooks run the gate's own rules instead:
+
 ```
-agent edit ──▶ abide hook ──▶ POST /v1/systemone ──▶ kev (local)  ──▶ probability per rule
-                 (rules from .abide/rubric.json)                        ≥0.8 → agent repairs now
+agent edit ──▶ edit-lint ──▶ gate, ripgrep rules, edited file ──▶ findings on added lines → agent repairs now
+           └─▶ abide hook ──▶ kev (local), judgment questions ──▶ ≥ threshold → agent repairs now
+turn ends  ──▶ turn-lint ──▶ whole gate (Scalafix too), files the session edited ──▶ findings keep the turn going once
 ```
 
-**This layer is advisory and complementary. The compliance-gate stays authoritative** — if the two ever disagree,
-the gate wins. Mechanical (ripgrep/Scalafix) rules and repo-wide judgments (`reuse-first`, `refactor-completeness`)
-stay in the gate only; abide carries just the **self-contained, single-edit** judgment questions.
+**These layers are complementary. The compliance-gate stays authoritative** — the pre-commit run still checks whole
+files, edits made through a shell command and everything the per-edit layers skipped. Repo-wide judgments
+(`reuse-first` sibling shape, `refactor-completeness`) stay in the gate and `/ck`; abide carries just the
+**self-contained, single-edit** judgment questions.
 
 ### Single source of truth
 
@@ -199,7 +208,7 @@ When you change a §6 rule that abide carries, edit the rubric to match.
 
 ### Enabling it on a checkout
 
-Needs Node ≥ 22, [uv](https://docs.astral.sh/uv/) and `jq`. Once per machine:
+Needs Node ≥ 22, Python 3, [uv](https://docs.astral.sh/uv/) and `jq`. Once per machine:
 
 ```sh
 npm install -g @coldtea/abide                         # a stable path for the hook script
@@ -212,7 +221,7 @@ Once per project:
 .claude/skills/compliance-gate/bin/abide-enable projects/<name>
 ```
 
-`abide-enable` does five things:
+`abide-enable` does these things:
 - links the shared rubric into the project
 - adds abide's three checking hooks to the project's personal `.claude/settings.local.json`, and keeps that file and
   the link out of its `git status`
@@ -226,7 +235,7 @@ Once per project:
   rules on each edited file (milliseconds of matching, about a second with scala-cli startup) and reports what the
   edit's added lines break; `turn-lint` runs the whole gate, Scalafix included (about 20 s), on the files the session
   edited, when the agent tries to end its turn, and keeps the turn going once if the added lines break a rule
-- runs every hook command through `abide-ensure`, which enables abide in a worktree of the project on its first edit:
+- runs abide's hooks and `edit-lint` through `abide-ensure`, which enables abide in a worktree of the project on its first edit:
   worktrees made by the Agent tool's `isolation: worktree` never run `post-checkout`
 
 abide reads the rubric from the root of the checkout that holds the edited file. The `post-checkout` hook and
