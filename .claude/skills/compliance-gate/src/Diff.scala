@@ -1,28 +1,15 @@
 package compliancegate
 
-enum FileStatus:
-  case Added, Modified, Deleted
-
-case class ChangedFile(path: os.RelPath, status: FileStatus):
-  def isScala: Boolean = path.toString.endsWith(".scala") || path.toString.endsWith(".sc")
-  def isPython: Boolean = path.toString.endsWith(".py")
-  def isCode: Boolean = isScala || isPython
-
-enum DiffSource:
-  case Staged
-  case Workdir
-  case Branch(base: String)
-
 object Diff:
   def changedFiles(projectRoot: os.Path, source: DiffSource): Either[GateError, List[ChangedFile]] =
     val diffArgs = source match
-      case DiffSource.Staged       => List("diff", "--cached", "--name-status", "--diff-filter=ACMRD")
-      case DiffSource.Workdir      => List("diff", "HEAD", "--name-status", "--diff-filter=ACMRD")
-      case DiffSource.Branch(base) => List("diff", s"$base...HEAD", "--name-status", "--diff-filter=ACMRD")
+      case DiffSource.Staged        => List("diff", "--cached", "--name-status", "--diff-filter=ACMRD")
+      case DiffSource.Workdir(since) => List("diff", since, "--name-status", "--diff-filter=ACMRD")
+      case DiffSource.Branch(base)  => List("diff", s"$base...HEAD", "--name-status", "--diff-filter=ACMRD")
     val output = git(projectRoot, List("-c", "core.quotePath=false") ++ diffArgs).trim
     val untracked = source match
-      case DiffSource.Workdir => untrackedFiles(projectRoot)
-      case _                  => List.empty
+      case DiffSource.Workdir(_) => untrackedFiles(projectRoot)
+      case _                     => List.empty
     val (unparseable, files) = output.linesIterator.filter(_.nonEmpty).toList.map(parseNameStatusLine).partitionMap(identity)
     unparseable.headOption.toLeft(files ++ untracked)
 

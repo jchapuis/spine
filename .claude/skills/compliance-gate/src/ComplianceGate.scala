@@ -124,7 +124,7 @@ object ComplianceGate:
       case (Some(unknown), _)      => Left(s"unknown --hook '$unknown' — expected: pre-commit | pre-push")
       case (None, None)            => Right(DiffSource.Staged)
       case (None, Some("staged"))  => Right(DiffSource.Staged)
-      case (None, Some("workdir")) => Right(DiffSource.Workdir)
+      case (None, Some("workdir")) => Right(DiffSource.Workdir(selection.base.getOrElse("HEAD")))
       case (None, Some("branch"))  => Right(branch)
       case (None, Some(unknown))   => Left(s"unknown --diff '$unknown' — expected: staged | workdir | branch")
 

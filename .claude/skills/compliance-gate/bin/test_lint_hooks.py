@@ -106,6 +106,24 @@ class HookTest(unittest.TestCase):
         lint = [json.loads(line) for line in (self.repo.root / ".abide" / "lint.jsonl").read_text().splitlines()]
         self.assertEqual([entry["hook"] for entry in lint], ["edit-lint", "turn-check"])
 
+    def test_turn_check_lints_a_violation_the_turn_already_committed(self):
+        self.edit("server/src/main/scala/x/Old.scala",
+                  "package x\n\nobject Old:\n  val n = 1\n  def due(at: java.time.Instant, d: scala.concurrent.duration.FiniteDuration) = at.plus(d.toJava)\n")
+        run(["git", "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qam", "mid-turn"], self.repo.root)
+        out = self.hook("turn-check", {"session_id": "s", "cwd": str(self.repo.root)})
+        self.assertIn("duration-to-java-at-call-site", json.loads(out.stdout)["reason"])
+
+    def test_turn_base_is_the_first_recorded_head_the_branch_still_descends_from(self):
+        root = self.repo.root
+        first = run(["git", "rev-parse", "HEAD"], root).stdout.strip()
+        self.repo.write("server/src/main/scala/x/Old.scala", "package x\n\nobject Old:\n  val n = 5\n")
+        run(["git", "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qam", "mid-turn"], root)
+        second = run(["git", "rev-parse", "HEAD"], root).stdout.strip()
+        self.assertEqual(lintlib.turn_base(root, ["", first, second]), first)
+        run(["git", "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--amend", "-m", "rewritten"], root)
+        self.assertEqual(lintlib.turn_base(root, [second]), "HEAD")
+        self.assertEqual(lintlib.turn_base(root, []), "HEAD")
+
     def test_turn_check_reports_a_failed_review_without_blocking(self):
         self.edit("server/src/main/scala/x/Old.scala", "package x\n\nobject Old:\n  val n = 3\n")
         out = self.hook("turn-check", {"session_id": "s", "cwd": str(self.repo.root)}, {"result": "no json", "is_error": False})

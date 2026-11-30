@@ -255,7 +255,9 @@ Once per project:
   rules on each edited file (milliseconds of matching, about a second with scala-cli startup) and reports what the
   edit's added lines break; `turn-check` runs the whole gate, Scalafix included (about 20 s), and a headless Claude review (Haiku,
   read-only tools, `turn-review.md`, about 30 s and $0.01) on the files the session edited, when the agent tries to end
-  its turn, and keeps the turn going once on a finding; review results go to `.abide/turn-review.jsonl`
+  its turn, and keeps the turn going once on a finding. Both check what the turn changed since the HEAD of its first
+  edit, so changes the agent committed mid-turn are still checked. Every gate run, clean or failed, goes to
+  `.abide/lint.jsonl` and every review to `.abide/turn-review.jsonl`, in the main checkout beside abide's `events.jsonl`
 - runs abide's hooks and `edit-lint` through `abide-ensure`, which enables abide in a worktree of the project on its first edit:
   worktrees made by the Agent tool's `isolation: worktree` never run `post-checkout`
 

@@ -2,8 +2,8 @@
 
 The list of files a session edited lives outside every repository, in one file per session, because a session can
 edit several repositories (the spine and a project under it) and their worktrees. Each line is
-`<checkout>\t<path>\t<HEAD at that edit>`: the earliest HEAD per checkout is the turn's base, so the review still sees
-the turn's changes after the agent commits them.
+`<checkout>\t<path>\t<HEAD at that edit>`: the earliest HEAD per checkout is the turn's base, so the gate and the
+review still see the turn's changes after the agent commits them.
 """
 import datetime
 import json
@@ -48,26 +48,27 @@ def edited_file(payload):
     return from_cwd if from_cwd.exists() or root is None else (root / relative).resolve()
 
 
-def added_lines(root, relative):
-    """Line numbers the working tree adds to this file against HEAD; None (every line counts) when git has no HEAD
-    version of it: a file it does not track yet, or a repository with no commit."""
-    if git(root, "cat-file", "-e", f"HEAD:{relative}").returncode != 0:
+def added_lines(root, relative, turn_base):
+    """Line numbers the working tree adds to this file since the turn's base commit; None (every line counts) when the
+    base has no version of it: a file the turn created, or a repository with no commit."""
+    if git(root, "cat-file", "-e", f"{turn_base}:{relative}").returncode != 0:
         return None
     lines = set()
-    diff = git(root, "diff", "-U0", "HEAD", "--", relative).stdout
+    diff = git(root, "diff", "-U0", turn_base, "--", relative).stdout
     for hunk in re.finditer(r"^@@ -\S+ \+(\d+)(?:,(\d+))? @@", diff, re.M):
         start, count = int(hunk.group(1)), int(hunk.group(2) or 1)
         lines.update(range(start, start + count))
     return lines
 
 
-def lint(root, files, with_scalafix):
-    """Gate findings (error or warning) on the lines the working tree adds to these files."""
-    command = [str(GATE), "--json", "--diff", "workdir", "--no-scalafmt", "--project-root", str(root), "--files", ",".join(files)]
+def lint(root, files, with_scalafix, turn_base="HEAD"):
+    """Gate findings (error or warning) on the lines the working tree adds to these files since the turn's base."""
+    command = [str(GATE), "--json", "--diff", "workdir", "--base", turn_base, "--no-scalafmt", "--project-root", str(root),
+               "--files", ",".join(files)]
     out = subprocess.run(command + ([] if with_scalafix else ["--no-scalafix"]), capture_output=True, text=True)
     if not out.stdout.strip().startswith("{"):
         raise GateFailure(f"compliance-gate exited {out.returncode} with no report: {out.stderr.strip()[-300:]}")
-    added = {f: added_lines(root, f) for f in files}
+    added = {f: added_lines(root, f, turn_base) for f in files}
     findings = []
     for finding in json.loads(out.stdout)["findings"]:
         path = Path(finding["file"])
@@ -94,17 +95,28 @@ def record_edited_file(session, root, relative):
             out.write(f"{root}\t{relative}\t{head}\n")
 
 
+def turn_base(root, recorded_heads):
+    """The turn's base commit: the first HEAD recorded in this checkout, if the current HEAD still descends from it.
+    HEAD otherwise (no recorded HEAD, or a rebase or branch switch mid-turn), so the turn is never blamed for code it
+    did not write."""
+    first = next((head for head in recorded_heads if head), None)
+    if first and git(root, "merge-base", "--is-ancestor", first, "HEAD").returncode == 0:
+        return first
+    return "HEAD"
+
+
 def edited_files_by_checkout(session):
-    """{checkout: (files that still exist, the turn's base commit or None)}; the base is the HEAD at the first edit."""
-    entries = session_file_list(session).read_text(encoding="utf-8").split("\n") if session_file_list(session).exists() else []
-    files, bases = {}, {}
+    """{checkout: (files that still exist, the turn's base commit)}."""
+    file_list = session_file_list(session)
+    entries = file_list.read_text(encoding="utf-8").split("\n") if file_list.exists() else []
+    files, heads = {}, {}
     for entry in filter(None, entries):
-        root, relative, *head = entry.split("\t")
+        root, relative, *recorded_head = entry.split("\t")
         root = Path(root)
-        bases.setdefault(root, head[0] if head and head[0] else None)
+        heads.setdefault(root, []).extend(recorded_head)
         if (root / relative).exists():
             files.setdefault(root, set()).add(relative)
-    return {root: (found, bases.get(root)) for root, found in files.items()}
+    return {root: (found, turn_base(root, heads[root])) for root, found in files.items()}
 
 
 REVIEW_PROMPT = Path(__file__).resolve().parent.parent / "turn-review.md"
@@ -137,14 +149,13 @@ def numbered(diff):
     return "\n".join(out)
 
 
-def turn_diff(root, files, base="HEAD"):
-    """What the working tree adds to these files since the turn's base commit (HEAD if unknown), committed or not;
-    a file the base does not have shows whole."""
-    base = base or "HEAD"
+def turn_diff(root, files, turn_base):
+    """What the working tree adds to these files since the turn's base commit, committed or not; a file the base does
+    not have shows whole."""
     parts = []
     for relative in files:
-        if git(root, "cat-file", "-e", f"{base}:{relative}").returncode == 0:
-            parts.append(git(root, "diff", base, "--", relative).stdout)
+        if git(root, "cat-file", "-e", f"{turn_base}:{relative}").returncode == 0:
+            parts.append(git(root, "diff", turn_base, "--", relative).stdout)
         else:
             parts.append(git(root, "diff", "--no-index", "--", "/dev/null", relative).stdout)
     return "".join(parts)
@@ -163,11 +174,11 @@ def findings_object(text):
     return None
 
 
-def review(root, files, base=None):
+def review(root, files, turn_base="HEAD"):
     """The turn-end Claude review of the questions a diff alone cannot answer (layers L3–L5): a headless claude run
     with read-only tools on the checkout, from an empty directory so the project's own hooks do not run inside it.
     Only findings with every field and high confidence are kept: a wrong finding costs more than a missed one."""
-    diff = turn_diff(root, files, base)
+    diff = turn_diff(root, files, turn_base)
     if not diff.strip():
         return [], {}
     if len(diff) > MAX_REVIEW_DIFF:
@@ -220,7 +231,9 @@ def log_review(root, session, files, findings, meta, error=None):
                                     **({"error": error} if error else {})})
 
 
-def log_lint(root, session, hook, files, findings):
-    """Every gate run of edit-lint and turn-check, findings or not: the clean runs are the denominator."""
+def log_lint(root, session, hook, files, findings, error=None):
+    """Every gate run of edit-lint and turn-check, findings or not: the clean runs are the denominator, and a run that
+    failed is logged with its error so it is not counted as clean."""
     log_event(root, "lint", {"session": session, "hook": hook, "files": sorted(files),
-                             "findings": [{k: f[k] for k in ("file", "line", "rule", "severity")} for f in findings]})
+                             "findings": [{k: f[k] for k in ("file", "line", "rule", "severity")} for f in findings],
+                             **({"error": error} if error else {})})

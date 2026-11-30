@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 """Stop hook: before a turn ends, the session's edited files get the whole mechanical gate and a Claude review.
 
-stdin is Claude Code's Stop payload. edit-lint records each edited file. Two checks run on them in parallel, checkout
-by checkout, on the lines the working tree adds against HEAD:
+stdin is Claude Code's Stop payload. edit-lint records each edited file and the HEAD at that edit. Two checks run on
+them in parallel, checkout by checkout, on what the turn changed since its first edit, committed or not:
 - the whole gate, ripgrep and Scalafix (layers L0–L1: a line or the syntax tree settles the answer);
 - a headless Claude review (lintlib.review, turn-review.md) of the questions a diff cannot answer alone: a definition
-  elsewhere, the sibling components, a convention (layers L3–L5). Its findings are logged to .abide/turn-review.jsonl.
+  elsewhere, the sibling components, a convention (layers L3–L5).
+Every gate run is logged to .abide/lint.jsonl (the re-check on the second stop as turn-recheck) and every review to
+.abide/turn-review.jsonl, in the main checkout.
 Findings keep the turn going once (decision: block); a check that could not run is
 reported on stderr and does not block, so the agent fixes them with the code still in context. On the
 stop after that (stop_hook_active) only the gate runs again; what is left is reported without blocking, and the list is
@@ -19,18 +21,20 @@ from concurrent.futures import ThreadPoolExecutor
 import lintlib
 
 
-def check_checkout(root, files, base, session, with_review):
-    """(findings that keep the turn going, notes about checks that could not run)."""
+def check_checkout(root, files, turn_base, session, first_stop):
+    """(findings that keep the turn going, notes about checks that could not run); the review runs on the first stop only."""
     blocking, notes = [], []
+    hook = "turn-check" if first_stop else "turn-recheck"
     with ThreadPoolExecutor(2) as pool:
-        lint = pool.submit(lintlib.lint, root, files, True)
-        review = pool.submit(lintlib.review, root, files, base) if with_review else None
+        lint = pool.submit(lintlib.lint, root, files, True, turn_base)
+        review = pool.submit(lintlib.review, root, files, turn_base) if first_stop else None
         try:
             findings = lint.result()
-            lintlib.log_lint(root, session, "turn-check", files, findings)
+            lintlib.log_lint(root, session, hook, files, findings)
             if findings:
                 blocking.append("compliance-gate rules broken by this turn's changes:\n" + lintlib.described(findings, prefix=f"{root.name}/"))
         except lintlib.GateFailure as failure:
+            lintlib.log_lint(root, session, hook, files, [], error=str(failure))
             notes.append(f"turn-check: the gate could not check {root}, so its changes are unchecked: {failure}")
         if review:
             try:
@@ -54,7 +58,7 @@ def main():
     second_stop = bool(payload.get("stop_hook_active"))
     checkouts = lintlib.edited_files_by_checkout(session)
     with ThreadPoolExecutor(max(1, len(checkouts))) as pool:
-        results = list(pool.map(lambda item: check_checkout(item[0], sorted(item[1][0]), item[1][1], session, not second_stop), checkouts.items()))
+        results = list(pool.map(lambda root: check_checkout(root, sorted(checkouts[root][0]), checkouts[root][1], session, not second_stop), checkouts))
     blocking = [line for found, _ in results for line in found]
     notes = [line for _, noted in results for line in noted]
     if notes:
