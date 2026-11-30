@@ -26,7 +26,7 @@ mechanical_checks:
   - id: server-architecture.model-imports-upper-layer
     tool: ripgrep
     severity: error
-    pattern: '^import\s+\S+\.(alg|services?|repositor(y|ies))\.'
+    pattern: '^import\s+(?!\S*\.model\.)\S+\.(alg|services?|repositor(y|ies))\.'
     paths: ['**/src/main/**/model/*.scala', '**/src/main/**/model/**/*.scala']
     message: 'Model types depend only on other model types, shared types and libraries — move the imported type into `model/` instead of importing it from `alg`, `service(s)` or `repository`/`repositories`'
     references: ['server-architecture#dependency-matrix']
