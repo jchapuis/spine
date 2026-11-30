@@ -25,12 +25,12 @@ def main():
     session = payload.get("session_id")
     lintlib.record_edited_file(session, root, relative)
     try:
-        findings = lintlib.lint(root, [relative], with_scalafix=False)
+        findings, seconds = lintlib.lint(root, [relative], with_scalafix=False)
     except lintlib.GateFailure as failure:
         lintlib.log_lint(root, session, "edit-lint", [relative], [], error=str(failure))
         print(f"edit-lint: the gate could not check {relative}, so this edit is unchecked: {failure}", file=sys.stderr)
         return 2
-    lintlib.log_lint(root, session, "edit-lint", [relative], findings)
+    lintlib.log_lint(root, session, "edit-lint", [relative], findings, seconds)
     if not findings:
         return 0
     print(f"compliance-gate rules broken by this edit (fix them now, in this turn):\n{lintlib.described(findings)}", file=sys.stderr)

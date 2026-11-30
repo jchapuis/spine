@@ -10,3 +10,10 @@ extension (text: String)
     def exclaim(value: String) = s"$value!"
     exclaim(text.toUpperCase)
   def whisper: String = text.toLowerCase
+
+object Countdown:
+  def from(start: Int): List[Int] =
+    @annotation.tailrec
+    def loop(current: Int, counted: List[Int]): List[Int] =
+      if current < 0 then counted.reverse else loop(current - 1, current :: counted)
+    loop(start, Nil)

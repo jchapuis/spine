@@ -105,6 +105,7 @@ class HookTest(unittest.TestCase):
         self.assertGreater(logged["diff_chars"], 0)
         lint = [json.loads(line) for line in (self.repo.root / ".abide" / "lint.jsonl").read_text().splitlines()]
         self.assertEqual([entry["hook"] for entry in lint], ["edit-lint", "turn-check"])
+        self.assertTrue(all(entry["seconds"] > 0 for entry in lint))
 
     def test_turn_check_lints_a_violation_the_turn_already_committed(self):
         self.edit("server/src/main/scala/x/Old.scala",

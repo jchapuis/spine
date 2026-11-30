@@ -29,8 +29,8 @@ def check_checkout(root, files, turn_base, session, first_stop):
         lint = pool.submit(lintlib.lint, root, files, True, turn_base)
         review = pool.submit(lintlib.review, root, files, turn_base) if first_stop else None
         try:
-            findings = lint.result()
-            lintlib.log_lint(root, session, hook, files, findings)
+            findings, seconds = lint.result()
+            lintlib.log_lint(root, session, hook, files, findings, seconds)
             if findings:
                 blocking.append("compliance-gate rules broken by this turn's changes:\n" + lintlib.described(findings, prefix=f"{root.name}/"))
         except lintlib.GateFailure as failure:

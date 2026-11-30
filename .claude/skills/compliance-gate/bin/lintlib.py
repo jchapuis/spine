@@ -62,10 +62,13 @@ def added_lines(root, relative, turn_base):
 
 
 def lint(root, files, with_scalafix, turn_base="HEAD"):
-    """Gate findings (error or warning) on the lines the working tree adds to these files since the turn's base."""
+    """(gate findings (error or warning) on the lines the working tree adds to these files since the turn's base,
+    seconds the gate took)."""
+    started = time.monotonic()
     command = [str(GATE), "--json", "--diff", "workdir", "--base", turn_base, "--no-scalafmt", "--project-root", str(root),
                "--files", ",".join(files)]
     out = subprocess.run(command + ([] if with_scalafix else ["--no-scalafix"]), capture_output=True, text=True)
+    seconds = round(time.monotonic() - started, 1)
     if not out.stdout.strip().startswith("{"):
         raise GateFailure(f"compliance-gate exited {out.returncode} with no report: {out.stderr.strip()[-300:]}")
     added = {f: added_lines(root, f, turn_base) for f in files}
@@ -76,7 +79,7 @@ def lint(root, files, with_scalafix, turn_base="HEAD"):
         lines = added.get(relative)
         if finding["severity"].lower() in ("error", "warning") and (lines is None or finding["line"] in lines):
             findings.append({**finding, "file": relative})
-    return findings
+    return findings, seconds
 
 
 def described(findings, prefix=""):
@@ -231,9 +234,9 @@ def log_review(root, session, files, findings, meta, error=None):
                                     **({"error": error} if error else {})})
 
 
-def log_lint(root, session, hook, files, findings, error=None):
+def log_lint(root, session, hook, files, findings, seconds=None, error=None):
     """Every gate run of edit-lint and turn-check, findings or not: the clean runs are the denominator, and a run that
     failed is logged with its error so it is not counted as clean."""
     log_event(root, "lint", {"session": session, "hook": hook, "files": sorted(files),
                              "findings": [{k: f[k] for k in ("file", "line", "rule", "severity")} for f in findings],
-                             **({"error": error} if error else {})})
+                             "seconds": seconds, **({"error": error} if error else {})})

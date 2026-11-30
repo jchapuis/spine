@@ -24,7 +24,7 @@ class NoLocalTypeAscription extends SyntacticRule("NoLocalTypeAscription") {
             "Drop the type ascription on this local var — inference handles it (and prefer immutable val)."
           )
         )
-      case defnDef: Defn.Def if defnDef.decltpe.nonEmpty && isLocal(defnDef) =>
+      case defnDef: Defn.Def if defnDef.decltpe.nonEmpty && isLocal(defnDef) && !isRecursive(defnDef) =>
         Patch.lint(
           diagnostic(
             defnDef.decltpe.get,
@@ -42,6 +42,9 @@ class NoLocalTypeAscription extends SyntacticRule("NoLocalTypeAscription") {
       case _                       => false
     }
   }
+
+  private def isRecursive(defnDef: Defn.Def): Boolean =
+    defnDef.body.collect { case name: Term.Name if name.value == defnDef.name.value => name }.nonEmpty
 
   private def isExtensionGroupBody(block: Term.Block): Boolean =
     block.parent.exists {
