@@ -97,6 +97,15 @@ class HookTest(unittest.TestCase):
         logged = [json.loads(line) for line in (self.repo.root / ".abide" / "turn-review.jsonl").read_text().splitlines()]
         self.assertEqual(len(logged), 1)
 
+    def test_turn_check_reviews_changes_the_turn_already_committed(self):
+        self.edit("server/src/main/scala/x/Old.scala", "package x\n\nobject Old:\n  val n = 4\n")
+        run(["git", "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qam", "mid-turn"], self.repo.root)
+        self.hook("turn-check", {"session_id": "s", "cwd": str(self.repo.root)})
+        logged = json.loads((self.repo.root / ".abide" / "turn-review.jsonl").read_text().splitlines()[-1])
+        self.assertGreater(logged["diff_chars"], 0)
+        lint = [json.loads(line) for line in (self.repo.root / ".abide" / "lint.jsonl").read_text().splitlines()]
+        self.assertEqual([entry["hook"] for entry in lint], ["edit-lint", "turn-check"])
+
     def test_turn_check_reports_a_failed_review_without_blocking(self):
         self.edit("server/src/main/scala/x/Old.scala", "package x\n\nobject Old:\n  val n = 3\n")
         out = self.hook("turn-check", {"session_id": "s", "cwd": str(self.repo.root)}, {"result": "no json", "is_error": False})

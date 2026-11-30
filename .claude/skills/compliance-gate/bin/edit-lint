@@ -28,6 +28,7 @@ def main():
     except lintlib.GateFailure as failure:
         print(f"edit-lint: the gate could not check {relative}, so this edit is unchecked: {failure}", file=sys.stderr)
         return 2
+    lintlib.log_lint(root, payload.get("session_id"), "edit-lint", [relative], findings)
     if not findings:
         return 0
     print(f"compliance-gate rules broken by this edit (fix them now, in this turn):\n{lintlib.described(findings)}", file=sys.stderr)

@@ -19,14 +19,15 @@ from concurrent.futures import ThreadPoolExecutor
 import lintlib
 
 
-def check_checkout(root, files, session, with_review):
+def check_checkout(root, files, base, session, with_review):
     """(findings that keep the turn going, notes about checks that could not run)."""
     blocking, notes = [], []
     with ThreadPoolExecutor(2) as pool:
         lint = pool.submit(lintlib.lint, root, files, True)
-        review = pool.submit(lintlib.review, root, files) if with_review else None
+        review = pool.submit(lintlib.review, root, files, base) if with_review else None
         try:
             findings = lint.result()
+            lintlib.log_lint(root, session, "turn-check", files, findings)
             if findings:
                 blocking.append("compliance-gate rules broken by this turn's changes:\n" + lintlib.described(findings, prefix=f"{root.name}/"))
         except lintlib.GateFailure as failure:
@@ -53,7 +54,7 @@ def main():
     second_stop = bool(payload.get("stop_hook_active"))
     checkouts = lintlib.edited_files_by_checkout(session)
     with ThreadPoolExecutor(max(1, len(checkouts))) as pool:
-        results = list(pool.map(lambda item: check_checkout(item[0], sorted(item[1]), session, not second_stop), checkouts.items()))
+        results = list(pool.map(lambda item: check_checkout(item[0], sorted(item[1][0]), item[1][1], session, not second_stop), checkouts.items()))
     blocking = [line for found, _ in results for line in found]
     notes = [line for _, noted in results for line in noted]
     if notes:

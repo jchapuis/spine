@@ -1,7 +1,9 @@
 """What edit-lint and turn-check share: where an edit landed, which lines it added, and the gate run on those files.
 
 The list of files a session edited lives outside every repository, in one file per session, because a session can
-edit several repositories (the spine and a project under it) and their worktrees. Each line is `<checkout>\t<path>`.
+edit several repositories (the spine and a project under it) and their worktrees. Each line is
+`<checkout>\t<path>\t<HEAD at that edit>`: the earliest HEAD per checkout is the turn's base, so the review still sees
+the turn's changes after the agent commits them.
 """
 import datetime
 import json
@@ -86,19 +88,23 @@ def session_file_list(session):
 
 def record_edited_file(session, root, relative):
     if session:
+        head = git(root, "rev-parse", "HEAD").stdout.strip()
         STATE_DIR.mkdir(parents=True, exist_ok=True)
         with session_file_list(session).open("a", encoding="utf-8") as out:
-            out.write(f"{root}\t{relative}\n")
+            out.write(f"{root}\t{relative}\t{head}\n")
 
 
 def edited_files_by_checkout(session):
+    """{checkout: (files that still exist, the turn's base commit or None)}; the base is the HEAD at the first edit."""
     entries = session_file_list(session).read_text(encoding="utf-8").split("\n") if session_file_list(session).exists() else []
-    by_checkout = {}
+    files, bases = {}, {}
     for entry in filter(None, entries):
-        root, relative = entry.split("\t", 1)
-        if (Path(root) / relative).exists():
-            by_checkout.setdefault(Path(root), set()).add(relative)
-    return by_checkout
+        root, relative, *head = entry.split("\t")
+        root = Path(root)
+        bases.setdefault(root, head[0] if head and head[0] else None)
+        if (root / relative).exists():
+            files.setdefault(root, set()).add(relative)
+    return {root: (found, bases.get(root)) for root, found in files.items()}
 
 
 REVIEW_PROMPT = Path(__file__).resolve().parent.parent / "turn-review.md"
@@ -131,12 +137,14 @@ def numbered(diff):
     return "\n".join(out)
 
 
-def turn_diff(root, files):
-    """What the working tree adds to these files against HEAD; a file git has no HEAD version of shows whole."""
+def turn_diff(root, files, base="HEAD"):
+    """What the working tree adds to these files since the turn's base commit (HEAD if unknown), committed or not;
+    a file the base does not have shows whole."""
+    base = base or "HEAD"
     parts = []
     for relative in files:
-        if git(root, "cat-file", "-e", f"HEAD:{relative}").returncode == 0:
-            parts.append(git(root, "diff", "HEAD", "--", relative).stdout)
+        if git(root, "cat-file", "-e", f"{base}:{relative}").returncode == 0:
+            parts.append(git(root, "diff", base, "--", relative).stdout)
         else:
             parts.append(git(root, "diff", "--no-index", "--", "/dev/null", relative).stdout)
     return "".join(parts)
@@ -155,11 +163,11 @@ def findings_object(text):
     return None
 
 
-def review(root, files):
+def review(root, files, base=None):
     """The turn-end Claude review of the questions a diff alone cannot answer (layers L3–L5): a headless claude run
     with read-only tools on the checkout, from an empty directory so the project's own hooks do not run inside it.
     Only findings with every field and high confidence are kept: a wrong finding costs more than a missed one."""
-    diff = turn_diff(root, files)
+    diff = turn_diff(root, files, base)
     if not diff.strip():
         return [], {}
     if len(diff) > MAX_REVIEW_DIFF:
@@ -193,16 +201,26 @@ def review(root, files):
     return kept, {**meta, "all_findings": findings}
 
 
-def log_review(root, session, files, findings, meta, error=None):
-    """One line per review in the main checkout's .abide, beside abide's own events, for labelling the trial week.
-    A log that cannot be written is reported, never fatal to the hook."""
+def log_event(root, log_name, entry):
+    """One JSON line in the main checkout's .abide/<log_name>.jsonl, beside abide's own events.jsonl, so the trial's
+    catches can be counted per layer. A log that cannot be written is reported, never fatal to the hook."""
     common = git(root, "rev-parse", "--path-format=absolute", "--git-common-dir").stdout.strip()
     main = Path(common).parent if common else root
-    entry = {"at": datetime.datetime.now(datetime.timezone.utc).isoformat(), "session": session, "checkout": str(root),
-             "files": sorted(files), "findings": findings, **meta, **({"error": error} if error else {})}
+    stamped = {"at": datetime.datetime.now(datetime.timezone.utc).isoformat(), "checkout": str(root), **entry}
     try:
         (main / ".abide").mkdir(exist_ok=True)
-        with (main / ".abide" / "turn-review.jsonl").open("a", encoding="utf-8") as out:
-            out.write(json.dumps(entry) + "\n")
+        with (main / ".abide" / f"{log_name}.jsonl").open("a", encoding="utf-8") as out:
+            out.write(json.dumps(stamped) + "\n")
     except OSError as failure:
-        print(f"turn-check: could not log the review to {main}/.abide: {failure}", file=sys.stderr)
+        print(f"could not log to {main}/.abide/{log_name}.jsonl: {failure}", file=sys.stderr)
+
+
+def log_review(root, session, files, findings, meta, error=None):
+    log_event(root, "turn-review", {"session": session, "files": sorted(files), "findings": findings, **meta,
+                                    **({"error": error} if error else {})})
+
+
+def log_lint(root, session, hook, files, findings):
+    """Every gate run of edit-lint and turn-check, findings or not: the clean runs are the denominator."""
+    log_event(root, "lint", {"session": session, "hook": hook, "files": sorted(files),
+                             "findings": [{k: f[k] for k in ("file", "line", "rule", "severity")} for f in findings]})
