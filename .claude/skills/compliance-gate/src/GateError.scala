@@ -10,6 +10,7 @@ enum GateError:
   case NoRuleBearingSkills(skillsRoot: os.Path)
   case UnknownSkillNames(names: List[String], known: List[String])
   case UnreadableDiffLine(line: String)
+  case InvalidFilesOption(value: String)
 
 object GateError:
   extension (error: GateError)
@@ -18,6 +19,8 @@ object GateError:
       case FrontmatterInvalid(path, reason)     => s"$path: $reason"
       case SkillSchema(path, reason)            => s"$path: $reason"
       case InvalidSeverity(value)               => s"unknown severity: $value"
+      case InvalidFilesOption(value)            =>
+        s"--files takes paths relative to the project root, comma-separated, at least one: $value"
       case UnreadableDiffLine(line)             =>
         s"unreadable `git diff --name-status` line — refusing to scan a partial diff: $line"
       case SkillsRootUnset                      =>

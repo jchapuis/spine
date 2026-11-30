@@ -1,3 +1,6 @@
+> Status (2026-11-30): history. Mechanical rules no longer go to kev; the gate's edit-lint and turn-check hooks run
+> them. Kept for the record of v4/v5 training.
+
 # Synthetic data for the mechanical-rule groups
 
 You write realistic Scala 3 code changes that teach a small decision model (kev) the compliance gate's mechanical
@@ -61,3 +64,49 @@ Write to `.abide/finetune/synthetic/mech/<group-id>/part-N.txt`, about 30 blocks
 `python3 .abide/finetune/label_mechanical.py '.abide/finetune/synthetic/mech/<group-id>/part-*.txt' /tmp/<group-id>.jsonl`
 from the spine root and report its positives count. If fewer than ~40% of your blocks came out positive for your
 group, or a rule of your group never fired, add blocks for it until it does, and say what was off.
+
+## v5 additions
+
+v5 adds three groups and widens one; their questions are in `mechanical-groups.json`.
+
+- **`mech-file-layout`** (file-level): `scala.one-top-level-type-per-file` (Scalafix) and
+  `server-architecture.model-imports-upper-layer` (only under `**/src/main/**/model/**`). Positives add a second
+  top-level type (class, case class, trait, enum, type alias, standalone object) to a file that already declares one,
+  or add an `import ….alg.…` / `….service(s).…` / `….repository.…` / `….repositories.…` line to a file under
+  `model/`. Near misses: the type's companion, enum cases nested in the enum, the Iron `type X = X.T` + `object X`
+  pair (with its constraint aliases), files of only defs / vals / givens / extensions, a model file importing other
+  model or shared types, the same import in a file outside `model/`, a file that already held two types where the
+  edit touches something else. Files run 15–60 lines here, so a second type has room.
+- **`mech-naming-shape`** (`**/src/main/**` only): `scala.boolean-not-named-as-test` and
+  `scala.action-named-as-participle`. Read the two regexes: the Boolean rule only sees an explicit `: Boolean` on a
+  `val`/`def` line, the participle rule only a `def` whose declared return type is `IO[` or `F[`. Near misses:
+  `isX`/`hasX`/`canX`/`shouldX`, verb predicates (`contains`, `supersedes`, `exists`), Boolean case-class fields and
+  parameters, an inferred Boolean (`val ok = a < b`), participles on pure values, the exempt verbs (`feed`, `need`,
+  `proceed`, `exceed`, …), and the same names in test sources.
+- **`mech-library-idioms`**: `cats.explicit-instance-call`, `scala.lambda-rematches-parameter`,
+  `reuse-first.hand-written-codec` (main only), `reuse-first.duration-to-java-at-call-site`,
+  `testing.json-string-parsed` (test and it sources only), `laminar.use-unit-stream`. Near misses: `===`, `|+|`,
+  `max`; `xs.map: case …`; `case x => x match` inside a match; `derives Codec`; `ConfiguredCodec`; `now + timeout`;
+  `json"""…"""`; `EventStream.unit()`; a codec instance in a test; a JSON string in main code.
+- **`mech-iron-invariants`** gains `iron.pure-primitive-id`: `object X extends RefinedSubtype[Long | Int | String,
+  Pure]` in main code. Near misses: `RefinedSubtype[UUID, Pure]`, `RefinedSubtype[Long, Positive]`, test sources.
+
+### Hard negatives for the v4 groups
+
+Real use of v4 showed false blocks on code the gate allows. A `v5-hardneg` generator writes blocks that look like a
+violation of a v4 group and are not, mixed with genuine positives so the boundary is learnt from both sides:
+
+- `mech-scala-imperative`: the word `while` in a test name or string (`test("drops a request while one is in flight")`),
+  `returnParam`, `variant`, `variance`; plain enums, parameterised enums (`enum Kind(val label: String)`), enums with
+  methods; large new files that are clean; a `var` that sat in the file before while the edit changes other lines.
+- `mech-iron-invariants`: `.assume` on a computed value (`Latitude.assume(rounded(lat))`, `Pos0Int.assume(index)`),
+  `.assume` of a named constant in a test.
+- `mech-scala-ascriptions`: return types on public, `override` and `given` members, `def apply(...): Either[...]`,
+  case-class fields, expression ascriptions inside interpolations (`${n: Int}`), and a private ascription that was
+  already in the before file.
+- `mech-scala-syntax`: string interpolation braces, `s"${…}"` in tests, Scaladoc on fields of a `*Config` case class
+  (allowed), and Scaladoc on a method (still a violation).
+- `mech-effects`: `now: Instant` passed as a parameter, `clock.now` on an injected clock, a variable named `session`.
+
+The labeller is still the gate. Write the block and let `label_mechanical.py` decide; a block you meant as a near
+miss that the gate flags is still a good example, labelled as the gate says.

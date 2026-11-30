@@ -16,6 +16,12 @@ compliance-gate/
     kev-serve                           # POSIX shell, serves the local kev model abide queries
     abide-enable                        # POSIX shell, turns abide's per-edit checks on in a project
     abide-serena                        # Node, replays serena MCP edits to abide as Write calls
+    abide-ensure                        # POSIX shell, wraps abide's hooks: enables abide in a new worktree on its first edit
+    abide-stats                         # POSIX shell, totals of abide's checks from every project's events log
+    edit-lint                           # Python, PostToolUse: the gate's ripgrep rules on the edited file's added lines
+    turn-check                          # Python, Stop: the whole gate and a Claude review on the session's edited files
+    lintlib.py                          # what edit-lint and turn-check share
+    test_lint_hooks.py                  # python3 -m unittest bin/test_lint_hooks.py (a fake claude stands in for the review)
   src/                                  # Scala-CLI source
     ComplianceGate.scala                # main + @main entry (mainargs)
     Diff.scala                          # git diff parsing
@@ -24,14 +30,16 @@ compliance-gate/
     Rules.scala                         # ripgrep / Scalafix / scalafmt runners
     Report.scala                        # human + JSON output (upickle)
     SkillsRoot.scala                    # skills-root resolution and validation
-    Cli.scala                           # CLI argument types
+    GateOptions.scala, GateRoots.scala, DiffSelection.scala   # parsed CLI options (`--files` parsing in DiffSelection)
+    GateError.scala, ExitCodes.scala    # errors and exit codes
+    Finding.scala, Severity.scala, ImportMatch.scala          # finding model, severities, import matching
+    SelfTest.scala                      # --self-test: frontmatter, fixtures, diff and --files parsing
   project.scala                         # Scala-CLI directives (deps, compiler flags)
   rules/
     scalafix/                           # custom Scalafix rules (Phase C)
-      NoFinalCaseClass.scala
-      CatsBeforeIronWildcard.scala
-      LaminarRequireDistinctOnPrimitive.scala
-      MonocleNoExplicitLensConstruction.scala
+      NoComments.scala
+      NoLocalTypeAscription.scala
+      OneTopLevelTypePerFile.scala
   schema/
     skill-frontmatter.schema.json       # JSON Schema for the YAML extension
   templates/
@@ -39,7 +47,7 @@ compliance-gate/
   fixtures/
     <rule-id>/
       bad.scala
-      good.scala
+      good.scala                        # or bad/ and good/ directories for a rule about whole files
 ```
 
 ## How to add a mechanical rule
@@ -169,34 +177,58 @@ compliance-gate --self-test
 
 This checks all frontmatter against the schema, runs every fixture pair, and exercises the diff parser and the skills-root check. Failing checks fail CI — the gate is itself gated.
 
-## Upfront enforcement (abide + kev)
+## Upfront enforcement (per-edit lint, abide + kev)
 
 The gate is a **batch** check: it runs once, late (pre-commit / `/ck` / before a PR). [abide](https://github.com/coldteadotai/abide)
 adds a **per-edit** layer that checks a curated subset of the gate's judgment rules on *every* edit a coding
-agent makes, from outside its context window, and makes the agent repair a violation in the same turn. It does this
+agent makes, from outside its context window, and reports a violation to the agent in the same turn. It does this
 by asking a decision model one yes/no question per rule. Instead of the hosted model, we point it at
 [kev](https://github.com/jaredpalmer/kev) — Jared Palmer's open re-implementation of that same API — served locally,
 so no code leaves the machine and the model is ours to fine-tune.
 
+The mechanical rules never go to the model: a model guessing what a ripgrep or Scalafix rule already knows was wrong
+4 times in 5 (2026-11 measurement). Two hooks run the gate's own rules instead:
+
+Each rule is routed by how much code it takes to answer it (its layer):
+
+| Layer | Settled by | Runs in |
+|---|---|---|
+| L0 line, L1 syntax tree | the changed line / the parsed file | `edit-lint` (ripgrep, each edit), `turn-check` (Scalafix, turn end) |
+| L2 hunk | the edit and its enclosing function | abide → kev, each edit (`.abide/rubric.json`) |
+| L3 file, L4 project symbols, L5 conventions | the rest of the file, definitions elsewhere, sibling components | `turn-check`'s Claude review (`turn-review.md`), turn end |
+| L6 intent | the PR and its goal | `/ck`, before the PR |
+
+A rule that mixes layers is split, and a question goes to the cheapest checker that can see what settles it: kev asked
+L4 questions from a diff flagged correctly written refined types and reducers (2026-11 measurement).
+
 ```
-agent edit ──▶ abide hook ──▶ POST /v1/systemone ──▶ kev (local)  ──▶ probability per rule
-                 (rules from .abide/rubric.json)                        ≥0.8 → agent repairs now
+agent edit ──▶ edit-lint ──▶ gate, ripgrep rules, edited file ──▶ findings on added lines → agent repairs now
+           └─▶ abide hook ──▶ kev (local), L2 questions ──▶ ≥ flag threshold → warning (act 1: never blocks)
+turn ends  ──▶ turn-check ──▶ whole gate (Scalafix too) + headless Claude review with read-only repo access,
+                              on the files the session edited ──▶ findings keep the turn going once
 ```
 
-**This layer is advisory and complementary. The compliance-gate stays authoritative** — if the two ever disagree,
-the gate wins. Mechanical (ripgrep/Scalafix) rules and repo-wide judgments (`reuse-first`, `refactor-completeness`)
-stay in the gate only; abide carries just the **self-contained, single-edit** judgment questions.
+**These layers are complementary. The compliance-gate stays authoritative** — the pre-commit run still checks whole
+files, edits made through a shell command and everything the per-edit layers skipped. Repo-wide judgments
+(`reuse-first` sibling shape, `refactor-completeness`) stay in the gate and `/ck`; abide carries just the
+**self-contained, single-edit** judgment questions.
 
 ### Single source of truth
 
-`.abide/rubric.json` (at the spine root, committed, symlinked into each project by `/projects-update`) is a
-**hand-authored subset** of the judgment rules in `SKILL.md` §6 — each rule's `source` points back at the skill
-that owns it. **Do not run `abide compile`**: it would read `CLAUDE.md`/`AGENTS.md` and create a second rule home.
-When you change a §6 rule that abide carries, edit the rubric to match.
+`SKILL.md` §6 is the source of the judgment rules. Two files carry a subset of it, each for one layer, and each
+says which rules it carries:
+- `.abide/rubric.json` (at the spine root, committed, symlinked into each project by `/projects-update`): the L2
+  questions kev answers per edit. Each rule's `source` points back at the skill that owns it. Its question text is
+  what the model was trained on, so it changes only with a retrain. **Do not run `abide compile`** (it would read
+  `CLAUDE.md`/`AGENTS.md` and create a second rule home), nor `abide rubric validate` on the live file (it writes
+  per-repo hashes into it; validate a copy).
+- `turn-review.md`: the L3–L5 questions the turn-end review answers, as a prompt.
+
+When you change a §6 rule, edit whichever of the two carries it.
 
 ### Enabling it on a checkout
 
-Needs Node ≥ 22, [uv](https://docs.astral.sh/uv/) and `jq`. Once per machine:
+Needs Node ≥ 22, Python 3, [uv](https://docs.astral.sh/uv/) and `jq`. Once per machine:
 
 ```sh
 npm install -g @coldtea/abide                         # a stable path for the hook script
@@ -209,7 +241,7 @@ Once per project:
 .claude/skills/compliance-gate/bin/abide-enable projects/<name>
 ```
 
-`abide-enable` does five things:
+`abide-enable` does these things:
 - links the shared rubric into the project
 - adds abide's three checking hooks to the project's personal `.claude/settings.local.json`, and keeps that file and
   the link out of its `git status`
@@ -219,18 +251,27 @@ Once per project:
   and hands the change to abide as a `Write`; a rename's other files come from a `git stash create` snapshot
 - points abide at kev in `~/.abide/.env`, with a placeholder key, because kev needs none
 - installs a `post-checkout` git hook that runs `abide-enable` on every new `git worktree add` of that repository
+- adds the gate's own mechanical rules beside abide, so they never go through the model: `edit-lint` runs the ripgrep
+  rules on each edited file (milliseconds of matching, about a second with scala-cli startup) and reports what the
+  edit's added lines break; `turn-check` runs the whole gate, Scalafix included (about 20 s), and a headless Claude review (Haiku,
+  read-only tools, `turn-review.md`, about 30 s and $0.01) on the files the session edited, when the agent tries to end
+  its turn, and keeps the turn going once on a finding. Both check what the turn changed since the HEAD of its first
+  edit, so changes the agent committed mid-turn are still checked. Every gate run, clean or failed, goes to
+  `.abide/lint.jsonl` with the seconds it took, and every review to `.abide/turn-review.jsonl`, in the main checkout beside abide's `events.jsonl`
+- runs abide's hooks and `edit-lint` through `abide-ensure`, which enables abide in a worktree of the project on its first edit:
+  worktrees made by the Agent tool's `isolation: worktree` never run `post-checkout`
 
-abide reads the rubric from the root of the checkout that holds the edited file, so a worktree without the rubric
-link is silently unchecked. The `post-checkout` hook covers worktrees created after enabling; for ones that already
-exist, run `abide-enable` on each (`git worktree list`). Edits made through a shell command rather than the agent's
+abide reads the rubric from the root of the checkout that holds the edited file. The `post-checkout` hook and
+`abide-ensure` link it into every worktree of an enabled project. Edits made through a shell command rather than the agent's
 edit tools never reach the per-edit hook — only the pre-commit gate sees them.
 
 **Do not run `abide init` or `abide login`.** Besides the hooks above, `init` installs a SessionStart hook that asks
 the agent to recompile the rubric from the project's `CLAUDE.md`, which would overwrite the shared rubric. `login` is
 only for abide's hosted model. To switch it off again: `abide-enable --uninstall projects/<name>`.
 
-Then start a new agent session and code as usual. A rule-breaking edit gets a repair request in the same turn,
-unless you explicitly asked for that behaviour; the agent then says so and leaves it.
+Then start a new agent session and code as usual. Mechanical findings and turn-review findings come back in the
+same turn for the agent to fix; kev's verdicts come back as warnings (the rubric's `act` threshold is 1, so kev never
+blocks an edit: in two months of v4 only 3 of its 13 blocks were right).
 
 Serving Kev-4B needs about 32 GB of RAM. On a smaller machine, `KEV_MODEL=jaredpalmer/kev-0.8b` serves the stock
 0.8B model, which is not fine-tuned and is far noisier.
@@ -247,8 +288,12 @@ checks, and on a third of edits for logic placement alone. `kev-serve` therefore
 - notes on clean real diffs 111 → 2
 - forced repairs on clean real diffs 1 → 0
 
-It is weak on `scala-plain-readable-names`, which still misses most naming violations, so the jargon pass stays the
-real check for names. The training pipeline, data and full results live in `.abide/finetune/`.
+That is v4, on the Hub. Its successor, v5 (trained on 17 judgment questions; the live rubric asks it the 8 L2 ones),
+is on trial from 2026-11-30: a local systemd drop-in, `~/.config/systemd/user/kev-serve.service.d/v5-trial.conf`, sets
+`KEV_MODEL` to `.abide/finetune/runs/scala-v5j-r2/checkpoint`; delete it and restart `kev-serve` to go back to v4. On
+the v5 real-code check, the questions that need more than a diff (names, refined values, placement) flagged correct
+code, which is why they moved to the turn-end review. The training pipeline, data and full results live in
+`.abide/finetune/`.
 
 **The model learns the rubric's exact question text.** If you edit a question in `.abide/rubric.json`, retrain
 (see `.abide/finetune/README.md`).

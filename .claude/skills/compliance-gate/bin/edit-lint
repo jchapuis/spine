@@ -1,0 +1,41 @@
+#!/usr/bin/env python3
+"""PostToolUse hook: the gate's ripgrep rules on the file an edit just changed, on the lines the change added.
+
+stdin is Claude Code's PostToolUse payload. Findings go back to the agent at once (exit 2, report on stderr), so it fixes
+the code while it still has it in mind; the mechanical rules never go through the model, so a verdict is the gate's
+own. The file is also recorded for turn-check, which runs the Scalafix rules (a JVM start each, about 20 s) once per turn.
+serena's rename_symbol and safe_delete_symbol rewrite other files too; only the file they name is checked here, and the
+pre-commit gate covers the rest.
+"""
+import json
+import sys
+
+import lintlib
+
+
+def main():
+    payload = json.load(sys.stdin)
+    path = lintlib.edited_file(payload)
+    if path is None or path.suffix not in lintlib.CODE_SUFFIXES or not path.exists():
+        return 0
+    root = lintlib.checkout_of(path)
+    if root is None or not (root / ".abide" / "rubric.json").exists():
+        return 0
+    relative = str(path.relative_to(root))
+    session = payload.get("session_id")
+    lintlib.record_edited_file(session, root, relative)
+    try:
+        findings, seconds = lintlib.lint(root, [relative], with_scalafix=False)
+    except lintlib.GateFailure as failure:
+        lintlib.log_lint(root, session, "edit-lint", [relative], [], failure.seconds, error=str(failure))
+        print(f"edit-lint: the gate could not check {relative}, so this edit is unchecked: {failure}", file=sys.stderr)
+        return 2
+    lintlib.log_lint(root, session, "edit-lint", [relative], findings, seconds)
+    if not findings:
+        return 0
+    print(f"compliance-gate rules broken by this edit (fix them now, in this turn):\n{lintlib.described(findings)}", file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

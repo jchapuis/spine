@@ -51,6 +51,8 @@ tools/
 .abide/finetune/synthetic/split*/
 # Mined from real project history (gritmaps is private): trains the model, never committed to this public repo
 .abide/finetune/synthetic/real-mech/
+# v5 gate-label cache: holds the mined real-history examples too
+.abide/finetune/synthetic/v5/
 .abide/finetune/synthetic/*.log
 __pycache__/
 
@@ -59,3 +61,13 @@ __pycache__/
 
 # Personal Seafile sync config — lives at the library root, not part of the spine.
 seafile-ignore.txt
+# v5 synthetic blocks and QA sheets use the project's package names: local until scrubbed
+.abide/finetune/synthetic/raw/v5-*/
+.abide/finetune/synthetic/mech/mech-file-layout/
+.abide/finetune/synthetic/mech/mech-library-idioms/
+.abide/finetune/synthetic/mech/mech-naming-shape/
+.abide/finetune/synthetic/mech/v5-hardneg/
+.abide/finetune/synthetic/qa-v5*/
+.abide/finetune/synthetic/relabel-v5/
+# Measurement scripts for the 2026-11 abide stats: temporary work, kept local
+.abide/finetune/stats/

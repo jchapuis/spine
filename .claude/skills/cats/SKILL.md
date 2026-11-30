@@ -7,6 +7,13 @@ triggers:
     imports: ['^import cats(\.|\b)', 'cats\.syntax\.']
 
 mechanical_checks:
+  - id: cats.explicit-instance-call
+    tool: ripgrep
+    severity: error
+    pattern: '(\b(Eq|Order|PartialOrder|Semigroup|Monoid)|summon\[(Eq|Order|PartialOrder|Semigroup|Monoid))\[(?:[^\[\]]|\[[^\]]*\])+\]\]?\s*\.\s*(eqv|neqv|compare|lt|gt|lteqv|gteqv|max|min|combine)\('
+    paths: ['**/*.scala']
+    message: 'Use the operator (`===`, `=!=`, `|+|`, `max`), not an explicit instance call; a refined type missing the instance needs `io.github.iltotore.iron.cats.given`, not the base type''s instance'
+    references: ['cats#quick-start']
   - id: cats.foldleft-combine-pattern
     tool: ripgrep
     severity: warning
@@ -22,6 +29,7 @@ mechanical_checks:
 - Reach for a combinator before writing a loop, nested `if`, nested `flatMap`, or `try/catch`.
 - **Sequential composition reads as `for`/`yield`.** Two or more chained/nested `flatMap`s over the same effect are a for-comprehension; a pyramid of nesting that survives one is telling you to extract a named private `def` per stage. Independent computations use `mapN`, not sequential `for` bindings.
 - Import the **specific** `cats.syntax.<module>.*` modules you use (`cats.syntax.eq.*`, `cats.syntax.option.*`, `cats.syntax.traverse.*`, `cats.syntax.foldable.*`, `cats.syntax.apply.*`, …) rather than the broad `cats.syntax.all.*` wildcard — with `-Wunused:all` this keeps the import list honest.
+- **Use the syntax, not an explicit instance call.** `a =!= b`, `x |+| y`, `a.max(b)`, never `Eq[String].neqv(a, b)` or `summon[Order[T]].compare(...)`. If the operator doesn't compile because a refined type has no instance in scope, import it (`io.github.iltotore.iron.cats.given`); don't summon the base type's instance to dodge it.
 - Prefer Cats combinators over hand-rolled equivalents — they generalise across `Option`, `Either`, `Validated`, `IO`, `F[_]` for free.
 - For effect-system primitives (`bracket`, `Resource.use`, `Sync.blocking`) defer to `cats-effect-io` / `cats-effect-resource`.
 - For typed domain errors, see `cats-mtl-typed-errors`.

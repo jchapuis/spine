@@ -58,7 +58,9 @@ def records_for(example):
 
 def main(source, out):
     seen, records, skipped, positives, asked = set(), [], Counter(), Counter(), Counter()
-    for line in Path(source).read_text().splitlines():
+    for line in Path(source).read_text(encoding="utf-8").split("\n"):
+        if not line.strip():
+            continue
         parts = records_for(json.loads(line))
         if not parts:
             skipped["no question applies or nothing added"] += 1

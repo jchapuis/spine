@@ -72,11 +72,13 @@ A quick `rg <constantName>` or `rg <oldValue>` across the repo will surface mism
 - **Related code paths** — if you only exercised one mode (eval, success path, happy flow), the other paths likely break: a non-default branch may reference a field never initialized, a non-AMP/AMP code path may compute against the wrong tensor shape.
 - **Plumbed-but-not-wired** — when you add an optional parameter to a function, confirm at least one caller passes the non-default value. A new param defaulting to legacy behavior with no opt-in is a feature shipped dormant — the deployed binary still runs the old path.
 - **Test coverage of moved logic** — when relocating a method, restate the responsibility split in the PR description and confirm tests follow the move.
+- **Shared model or constructor change → compile every source set.** Adding a field to a shared case class, or changing how a type is constructed (an `object` becoming a factory `apply()(using …)`), breaks explicit constructions in test fixtures and `it` sources that `compile` never sees. Run `Test/compile` and `It/compile` (or the project's equivalent) before pushing, not only the main compile.
 - **Naming for new semantics** — a field/output description like `"status code"` for what now carries a `"duration in seconds"` value is a silent bug.
 
 ### D. New components
 
 - **New presenter / service / non-trivial pure function → smoke test in the same PR.**
+- **Same shape as its siblings** — a new reducer, behavior, algebra, repository or suite follows two existing ones of its kind (`reuse-first#follow-the-shape-of-its-siblings`).
 - **One file per top-level class** (Scala convention) — filename matches the principal type; split multi-class files. Cross-link to `scala`.
 
 ### E. Necessity audit — everything in the diff earns its place

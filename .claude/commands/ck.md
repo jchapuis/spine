@@ -35,6 +35,20 @@ subagent's shell cwd can reset to the main checkout, which is a different branch
 work; a review of that is worthless and reads as plausible. Tell each agent to use `git -C <path>`
 and to stop and re-anchor if what it is reading does not match the stated target.
 
+That warning alone has not held for the code review. `code-review` runs as a forked skill whose
+shell starts in the session's main checkout, and it has reviewed that checkout's unrelated work.
+The reviewer then dropped the result and fell back on a quick read of its own, which looked like a
+clean review. So for a worktree target, take the diff out of the reviewer's hands:
+- Write the target diff to a file yourself first:
+  `git -C <path> diff <base>...<head> > <scratchpad>/ck-$(git -C <path> rev-parse --short <head>).diff`.
+- Pass that file to Agent 1. Tell it the diff file is the target, and that it reads full files from
+  `<path>` by absolute path.
+- When the reports come back, check that every code-review finding names a file and a line in the
+  diff file. If even one does not, the review ran on the wrong tree. Rerun it before you treat it as
+  clean.
+- For a whole pushed PR, `code-review <effort> <PR number>` is safer, because it reads
+  `gh pr diff`, not the working tree.
+
 Agent 1 — code review:
 > Invoke the `code-review` skill with arguments `$ARGUMENTS` (if empty, review the resolved target
 > above, at effort `medium`) and follow it exactly. Return the findings verbatim: file:line,
@@ -47,7 +61,10 @@ Agent 2 — compliance gate:
 > violation with file:line, the skill it breaks, and the fix. Name the skills you checked that
 > passed clean. Run the skill's necessity pass (step 6b) over the whole target against its stated
 > intent (PR body or commit messages) and report its findings in their own section. Run the jargon
-> pass (step 6c) over the same target and report it in a section of its own. Run the simplicity
+> pass (step 6c) over the same target, including its naming question for every identifier the diff
+> introduces or renames, and report it in a section of its own. For every new component, find two existing
+> siblings of the same kind and report any structural difference (`reuse-first#follow-the-shape-of-its-siblings`),
+> naming the sibling to follow. Run the simplicity
 > pass (step 6d) over the same target and report it in a section of its own, worth-it findings
 > before taste, and decisions that would reverse a recorded choice apart. If the mechanical layer has already been run, say so and spend your effort on the
 > LLM-judgment layer instead of repeating it.
@@ -138,7 +155,9 @@ go there, so the person reads them together.
   decisions to `<git-dir>/ck-decisions.md`, **overwriting** it so it only ever holds this run's
   open decisions. Once the PR is open, send them **with** the guided review:
   `get_guide_brief`, then a single `submit_guide` call. Its `body` carries the decision questions
-  and its `patch` is `gh pr diff <number>`. That is one message, not a guide followed by a separate
+  and its `patch` is the pushed diff: `git diff <base>...<pushed sha>`, or `gh pr diff <number>` only after
+  `gh pr view <number> --json headRefOid` equals the sha you just pushed (GitHub can serve the old diff for a
+  while after a push, and a guide built from it shows the code before the fixes). That is one message, not a guide followed by a separate
   question. Then delete the file. The global CLAUDE.md's post-PR guide step does the same, so the
   file is used up whichever session opens the PR.
 - **Large PR (20+ files or 600+ changed lines): add a PR Lens diagram to the guide.** After the

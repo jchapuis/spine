@@ -7,6 +7,13 @@ triggers:
     imports: ['com\.raquo\.laminar', 'com\.raquo\.airstream']
 
 mechanical_checks:
+  - id: laminar.use-unit-stream
+    tool: ripgrep
+    severity: warning
+    pattern: 'EventStream\s*\.\s*fromValue\(\(\)\)'
+    paths: ['**/*.scala']
+    message: '`EventStream.unit()` / `EventStream.delay(ms, value)` say what they do; to defer an eager side effect until subscription, make the producer lazy at its source instead of `fromValue(()).flatMapSwitch`'
+    references: ['laminar#key-rules']
   - id: laminar.json-stringify
     tool: ripgrep
     severity: error
@@ -47,10 +54,15 @@ The frontend mirrors the server's layered discipline (`server-architecture`) —
 
 - **`components/` holds only components** — things whose job is to render (`apply` returns an `HtmlElement`/`SvgElement`). A file in `components/` that is mostly data types, computation, or service calls is *not a component*: it's model + logic wearing a component's clothes.
 - **Where the rest goes**: domain data types → `model/`; business logic and orchestration → algebras/services (trait + impl, exactly as on the server); formatting/accessor helpers on a domain type → `extension` blocks next to the type; cross-cutting client services (storage, i18n, routing state) → their own service package.
-- **Viewmodel discipline** — when a component has a presenter/viewmodel, *all* presented business data flows through it. Deriving some fields from the viewmodel and computing others ad hoc in the view splits the source of truth.
+- **No viewmodel or presenter classes** — do not build an `XViewModel` that turns state into one combined view object for a page. Read-only derivations are `extension` queries on the state type, named for what they return, and each component maps the query it needs into its own signal (`state$.map(_.guidance).distinct`). One combined `view$` re-derives the whole screen on every change.
+- **Local component state vs application state** — keep the two in separate classes, never mixed:
+  - *Local component state* (a field's draft text, an open/closed toggle, a hover) lives with the component: `Var`s in its class scope, or, when several travel together, a named state class next to it (see *State bundles*).
+  - *Application state* (anything another page, a behavior or a service reads or changes) lives in `state/` (`AppState` and its siblings), read through `XStateOps` extension queries.
+- **Plain signals first, redux when it earns it** — for application state the default is `Var`s and derived signals. Move a piece of it to redux (`ReduxBehavior` with a reducer and an effector, state in its own class) only when it has several states with real transitions, async effects whose results come back as actions, or an ordering that must hold with one writer: the push flow and the ride driver are the examples. Redux for a simple page is overkill. Either way, the queries rule above applies.
+- **Time the UI needs is an input** — a ticking clock reaches the state as an action (redux) or a periodic stream (plain signals), never as a `.now()` read inside a derivation.
 - **Var-parameter tell** — `Var`s/signals threaded through several private `def`s are the signal for the class-scope refactor (`scala#class-scope-for-helper-bundles`): capture them once in class scope. Wire signals once and recycle them; a signal recreated on every call re-subscribes and re-computes.
 - **State bundles** — a cluster of loose `Var`s + derived signals that always travel together belongs in a named state class, not as parallel locals.
-- **i18n** — every user-facing string goes through the i18n mechanism (no hardcoded UI copy). When adding entries, keep tone and pronoun register consistent with the existing translations in *every* language, not just the one you're editing.
+- **i18n** — every user-facing string goes through the i18n mechanism (no hardcoded UI copy). That includes text the app shows outside Scala.js: iOS `Info.plist` usage descriptions (`InfoPlist.strings` per `<locale>.lproj`), Android `strings.xml`, notification text and store listings. Localize it in every app locale in the same PR; never ship it English-only and never ask whether to. When adding entries, keep tone and pronoun register consistent with the existing translations in *every* language, not just the one you're editing.
 
 ## Quick start
 - Use `split` with a stable key whenever rendering a `Signal[List[T]]` — never `.map` to child elements.
@@ -83,6 +95,7 @@ The frontend mirrors the server's layered discipline (`server-architecture`) —
 - **Extract logical sections as private `def`s on the companion object**, not as local `val`s inside `apply`. Each major visual region (`backgroundPhoto`, `ctaButtons`, `complianceBadge`, etc.) becomes a `private def` that takes only what it needs (state `Var`s, `using` context). This keeps `apply` shallow, avoids inflating its cyclomatic complexity, and makes each section independently readable. Always use `def` rather than `val` for `HtmlElement` members — elements cannot be safely shared across multiple mounts. If those helper `def`s start threading the same `Var`s / `using` context across three or more methods, escalate to the class-scope refactor in `scala#class-scope-for-helper-bundles` — lift the helpers into a class whose constructor captures the shared inputs, and keep `apply` on the object as the entry point.
 
 ## Key rules
+- **Style with Tailwind utilities in `cls :=`,** including theme tokens (`text-ride-*`), `data-[x=y]:`, `group-data-*`, `before:`/`after:` and arbitrary values. No BEM-style rule sets in the app's CSS file; it holds only what utilities can't reach (MapLibre overrides) and keyframes go in `@theme`.
 - **`split` is mandatory** for `Signal[List[T]]` → DOM. Mapping directly recreates the entire subtree on every emission, causing focus loss on text inputs.
 - **`controlled` is mandatory** when a `Var` backing an input can be modified from anywhere other than that input.
 - **`Signal.changes` is a `def`**, not a `lazy val` — capture it to a `val` before subscribing more than once.
@@ -102,6 +115,7 @@ The frontend mirrors the server's layered discipline (`server-architecture`) —
   // Good — each subscription gets its own one-shot stream
   private def settled$ = state$.flatMapSwitch(s => EventStream.fromValue(s))
   ```
+- **Start a stream with the operator that says what it does.** `EventStream.unit()` emits once on subscription; `EventStream.delay(ms, value)` emits after a delay. `EventStream.fromValue(()).flatMapSwitch(_ => producer)` used to defer a side effect until subscription is a workaround for an eager producer: make the producer lazy at its source (a `def`, or a stream built per subscription), then subscribe to it directly.
 - **No `.now()` inside combinators** — use `withCurrentValueOf` / `sample` to keep reactive dependencies explicit. Outside one — a one-shot read at mount, a `Var` nothing observes — `.now()` is the point, not the violation.
 - **Always `.distinct`** when deriving `Signal[Primitive]` (Boolean, String, Int, Double).
 - **Pass `Signal` + `Observer` separately** instead of `Var` as component props.

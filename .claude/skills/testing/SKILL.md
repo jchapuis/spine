@@ -8,6 +8,15 @@ triggers:
       - '**/src/it/**/*.scala'
       - '**/*Suite.scala'
       - '**/*Spec.scala'
+
+mechanical_checks:
+  - id: testing.json-string-parsed
+    tool: ripgrep
+    severity: warning
+    pattern: 'parse\(\s*s?"""\s*\{|decode\[(?:[^\[\]]|\[[^\]]*\])+\]\(\s*s?"""\s*\{'
+    paths: ['**/src/test/**/*.scala', '**/src/it/**/*.scala']
+    message: 'Build expected JSON with circe-literal `json"""…"""` (compile-checked, typed interpolation); parse raw text only when the test is about parsing it'
+    references: ['testing#expected-json']
 ---
 
 # Testing — MUnit + ScalaCheck Conventions
@@ -36,6 +45,7 @@ When the assertion is a natural invariant — "preserved on failure", "round-tri
 - **Build fixtures from generators.** Keep `gen*` / `Arbitrary` instances in a shared generators object; in a test, sample one (`sampleSome`) and `.copy(...)` only the fields the assertion depends on, leaving the rest sampled. Hand-built literals duplicate across suites and over-specify irrelevant fields (see `factor-out`).
 - **Never redefine an existing generator.** Before writing `genOrder` or `Arbitrary[Order]`, search the shared generators object and sibling suites — redefinition drifts and duplicates.
 - **Sampled where irrelevant, named where relevant.** A raw `42.7` in a test body is either irrelevant (→ sample it) or load-bearing (→ name it so the assertion reads).
+- **Geometry from shared stretches.** A multi-segment fixture (a route, a junction, a track) is built from a list of stretches that share their boundary points, through small helpers (`ridden(from, to)`, `spur(at, to)`), never by repeating a point in two literals. A repeated literal is setup the reader has to cross-check by eye.
 - **Keep fixtures hermetic.** Ship small fixture data under `src/test/resources` / `src/it/resources` and serve it locally — never point a test at a remote URL or bucket, which ties the suite to network reachability and to a blob continuing to exist.
 
 ## Static expectations
@@ -51,6 +61,10 @@ assertEquals(plan.totalHours, expected)
 val plan = samplePlan.copy(intervals = List(interval(30.minutes), interval(90.minutes)))
 assertEquals(plan.totalHours, 2.0)
 ```
+
+### Expected JSON
+
+Build an expected JSON body with circe-literal (`json"""{ "id": $id, "name": "ride" }"""`), checked at compile time and interpolating typed values. Parse raw text (`parse("""{...}""")`, `decode[A]("""{...}""")`) only when the test is about parsing that text.
 
 ## Mock hygiene
 

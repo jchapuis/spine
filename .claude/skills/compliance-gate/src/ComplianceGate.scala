@@ -12,6 +12,7 @@ object ComplianceGate:
       @arg(doc = "Project root (default: current working directory)") projectRoot: Option[String] = None,
       @arg(doc = "Diff source: staged | workdir | branch") diff: Option[String] = None,
       @arg(doc = "Base ref override") base: Option[String] = None,
+      @arg(doc = "Limit to these changed files, relative to the project root (comma-separated)") files: Option[String] = None,
       @arg(doc = "Limit to these skill names (comma-separated)") skills: Option[String] = None,
       @arg(doc = "Skills root holding compliance-gate/SKILL.md (else env SPINE_SKILLS_ROOT, which bin/compliance-gate defaults to its own skills directory)")
       skillsRoot: Option[String] = None,
@@ -20,16 +21,22 @@ object ComplianceGate:
       @arg(doc = "Skip scalafix check") noScalafix: Flag = Flag(),
       @arg(doc = "Run self-test: validate frontmatter and fixtures") selfTest: Flag = Flag()
   ): Unit =
-    val options = GateOptions(
-      roots = GateRoots(projectRoot, skillsRoot),
-      selection = DiffSelection(hook, diff, base),
-      skills = skills,
-      json = json.value,
-      runScalafmt = !noScalafmt.value,
-      runScalafix = !noScalafix.value,
-      selfTest = selfTest.value
-    )
-    sys.exit(performGate(options))
+    val selectedFiles = files.fold(Right(None))(raw => DiffSelection.parseFiles(raw).map(Some(_)))
+    selectedFiles match
+      case Left(error) =>
+        System.err.println(s"compliance-gate: ${error.display}")
+        sys.exit(ExitCodes.ToolError)
+      case Right(onlyThese) =>
+        val options = GateOptions(
+          roots = GateRoots(projectRoot, skillsRoot),
+          selection = DiffSelection(hook, diff, base, onlyThese),
+          skills = skills,
+          json = json.value,
+          runScalafmt = !noScalafmt.value,
+          runScalafix = !noScalafix.value,
+          selfTest = selfTest.value
+        )
+        sys.exit(performGate(options))
 
   private def performGate(options: GateOptions) =
     if sys.env.get("SPINE_GATE_DISABLE").contains("1") then
@@ -84,7 +91,7 @@ object ComplianceGate:
       case Left(error) =>
         System.err.println(s"compliance-gate: ${error.display}")
         ExitCodes.ToolError
-      case Right(files) => evaluateFiles(options, root, skillsRootResolved, skills, files.filter(file => file.isCode))
+      case Right(files) => evaluateFiles(options, root, skillsRootResolved, skills, files.filter(file => file.isCode && options.selection.covers(file)))
 
   private def evaluateFiles(
       options: GateOptions,
@@ -94,7 +101,8 @@ object ComplianceGate:
       changed: List[ChangedFile]
   ) =
     if changed.isEmpty then
-      if !options.json then System.err.println("compliance-gate: no Scala / Python staged — fast path")
+      if options.json then println(Report.json(List.empty))
+      else System.err.println("compliance-gate: no Scala / Python staged — fast path")
       ExitCodes.Clean
     else
       val context = ProjectContext.build(root, changed)
@@ -116,7 +124,7 @@ object ComplianceGate:
       case (Some(unknown), _)      => Left(s"unknown --hook '$unknown' — expected: pre-commit | pre-push")
       case (None, None)            => Right(DiffSource.Staged)
       case (None, Some("staged"))  => Right(DiffSource.Staged)
-      case (None, Some("workdir")) => Right(DiffSource.Workdir)
+      case (None, Some("workdir")) => Right(DiffSource.Workdir(selection.base.getOrElse("HEAD")))
       case (None, Some("branch"))  => Right(branch)
       case (None, Some(unknown))   => Left(s"unknown --diff '$unknown' — expected: staged | workdir | branch")
 
@@ -136,9 +144,3 @@ object ComplianceGate:
 
   def main(args: Array[String]): Unit =
     ParserForMethods(this).runOrThrow(args)
-
-object ExitCodes:
-  val Clean = 0
-  val Findings = 1
-  val ToolError = 2
-  val Disabled = 3

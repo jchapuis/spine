@@ -1,7 +1,10 @@
 # Fine-tuning kev on the abide rubric
 
-`kev-serve` serves `jchapuis/kev-4b-spine-scala`: Kev-4B fine-tuned to answer the six questions in
-`../rubric.json` on the diffs abide sends. This folder rebuilds it.
+`kev-serve` serves a Kev-4B fine-tuned to answer the questions in `../rubric.json` on the diffs abide sends:
+`jchapuis/kev-4b-spine-scala` (v4, on the Hub) by default, and since 2026-11-30 the local v5 checkpoint
+(`runs/scala-v5j-r2`) on trial, asked the 8 hunk-level (L2) questions of `rubric-v5.json`. This folder rebuilds them.
+Mechanical rules no longer go to the model (the gate's own hooks run them), so the mechanical material below is
+history: `build_v5.py judgment` is the live target, `label` and `eval` are not.
 
 The model learns the rubric's exact question text. **Editing a question in `rubric.json` means retraining.**
 
@@ -26,6 +29,31 @@ only ever scored locally and are never used for training or sent to Modal.
 From v4 the mechanical groups also train on real history, mined by `mine_real_mech.py` into `synthetic/real-mech/`
 (gitignored: this repo is public, the source is not). Only repos cleared for a public model are mined: gritmaps,
 endless, endless-transaction. Never the TeraSol-SA repos. The evaluation commits are skipped.
+
+## v5 data (proposed rubric in `rubric-v5.json`)
+
+**Final shape: judgment only, 17 scoped questions** (mechanical rules moved to a deterministic hook). Build with
+`python3 build_v5.py judgment` → `synthetic/split-v5-judgment/`: v4 judgment records in their v4 partitions, the
+scoped v5 blocks (`synthetic/raw/v5-*`, `assemble.py --scoped`), blind relabels of existing states for the new
+questions (`synthetic/relabel-v5/`), and the agreed real verdicts (train). QA of the new generators:
+`synthetic/qa-v5b/qa.py sample|score|apply`. The mechanical notes below are kept for the record.
+
+v5 adds three mechanical groups (`mech-file-layout`, `mech-naming-shape`, `mech-library-idioms`), widens
+`mech-iron-invariants`, rewords four v4 groups where real use showed false blocks, rewrites
+`scala-plain-readable-names` and adds two judgment questions (`types-first-closed-cases`, `scala-operation-placement`).
+The live `rubric.json` takes the L2 subset of `rubric-v5.json` (see compliance-gate/README.md, layers).
+
+| Step | Command |
+|---|---|
+| Mine recent history | `python3 mine_real_mech.py --repos gritmaps --until 2026-11-27T23:59:59 --skip-mined synthetic/real-mech/all.txt --ref origin/master --out synthetic/real-mech/v5.txt` |
+| Gate-label everything | `python3 build_v5.py label` (EDIT blocks go through the gate in batches of `LABEL_BATCH`, default 40) |
+| Judgment QA | `synthetic/qa-v5/make_sample.py`, two blind labellers, `synthetic/qa-v5/score.py` |
+| Split | `python3 build_v5.py split` → `synthetic/split-v5/`: every v4 state keeps its v4 partition |
+| Token fit | `HF_HUB_OFFLINE=1 ../../tools/kev/.venv/bin/python validate_local.py synthetic/split-v5` |
+| Held-out mechanical eval | `python3 build_v5.py eval` → `real/mech-real-records-v5.jsonl` |
+
+The hard examples are abide's own real verdicts from `real/stats/items.jsonl` (rebuilt from the box transcripts by
+`stats/`), gate-labelled for every group; they go to train only.
 
 ## Results (scala-v2c)
 

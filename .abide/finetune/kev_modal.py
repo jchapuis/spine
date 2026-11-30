@@ -29,8 +29,8 @@ import modal
 # Launch-time settings that the container must see identically: they travel in the image env (names only, never secret
 # values). The module is re-evaluated inside the container, and a Secret list or a served run that differs there either
 # fails the container ("Function has N dependencies but got M") or serves the wrong model.
-# spine: KEV_REF is the commit we serve locally, so the checkpoint loads the same way it was trained.
-SETTINGS = {"KEV_APP_NAME": "kev-finetune", "KEV_REF": "90512f1c517d977741f2104470a40635408236c9", "KEV_SERVE_RUN": "jaredpalmer/kev-4b", "KEV_HF_SECRET": "", "KEV_SERVE_SECRET": ""}
+# spine: KEV_REF must equal the commit checked out in tools/kev (which kev-serve runs), so a checkpoint loads the way it was trained.
+SETTINGS = {"KEV_APP_NAME": "kev-finetune", "KEV_REF": "556167b5b151152cb4101629e25d883e9ead5094", "KEV_SERVE_RUN": "jaredpalmer/kev-4b", "KEV_HF_SECRET": "", "KEV_SERVE_SECRET": ""}
 SETTINGS = {k: os.environ.get(k, v) for k, v in SETTINGS.items()}
 APP_NAME, KEV_REF, SERVE_RUN = SETTINGS["KEV_APP_NAME"], SETTINGS["KEV_REF"], SETTINGS["KEV_SERVE_RUN"]
 KEV_REPO = "https://github.com/jaredpalmer/kev.git"
@@ -138,8 +138,8 @@ def score(predictor, development, out, calibration=None):
 def raw_predictor(run):
     """A LocalPredictor that returns raw logits (temperature 1.0), so the fit above starts from scratch for every checkpoint."""
     from kev.checkpoint import LoadOptions
-    from kev.model import training_context
     from kev.predictors import LocalPredictor
+    from kev.model import training_context
     return LocalPredictor(run, "cuda", LoadOptions(temperature=1.0), context=training_context(MAX_STATE_TOKENS))
 
 
@@ -475,7 +475,8 @@ def upload_data(name, source, required, optional=()):
     with runs.batch_upload() as batch:
         for part, path in files.items():
             batch.put_file(str(path), f"/{name}/data/{part}.jsonl")
-    return {p: sum(1 for l in f.read_text(encoding="utf-8").splitlines() if l.strip()) for p, f in files.items()}
+    # split on "\n" only: str.splitlines() also breaks on U+2028, U+2029 and U+0085, which json.dumps(ensure_ascii=False) leaves unescaped
+    return {p: sum(1 for l in f.read_text(encoding="utf-8").split("\n") if l.strip()) for p, f in files.items()}
 
 
 def download_run(name, checkpoint=False, into="runs"):
