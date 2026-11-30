@@ -10,3 +10,8 @@ extension (text: String)
     def exclaim(value: String): String = s"$value!"
     exclaim(text.toUpperCase)
   def whisper: String = text.toLowerCase
+
+object Sizes:
+  def total(groups: List[List[Int]]): Int =
+    def size(group: List[Int]): Int = group.size
+    groups.map(size).sum

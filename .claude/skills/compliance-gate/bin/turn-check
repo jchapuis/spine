@@ -34,7 +34,7 @@ def check_checkout(root, files, turn_base, session, first_stop):
             if findings:
                 blocking.append("compliance-gate rules broken by this turn's changes:\n" + lintlib.described(findings, prefix=f"{root.name}/"))
         except lintlib.GateFailure as failure:
-            lintlib.log_lint(root, session, hook, files, [], error=str(failure))
+            lintlib.log_lint(root, session, hook, files, [], failure.seconds, error=str(failure))
             notes.append(f"turn-check: the gate could not check {root}, so its changes are unchecked: {failure}")
         if review:
             try:

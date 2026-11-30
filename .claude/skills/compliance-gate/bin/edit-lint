@@ -27,7 +27,7 @@ def main():
     try:
         findings, seconds = lintlib.lint(root, [relative], with_scalafix=False)
     except lintlib.GateFailure as failure:
-        lintlib.log_lint(root, session, "edit-lint", [relative], [], error=str(failure))
+        lintlib.log_lint(root, session, "edit-lint", [relative], [], failure.seconds, error=str(failure))
         print(f"edit-lint: the gate could not check {relative}, so this edit is unchecked: {failure}", file=sys.stderr)
         return 2
     lintlib.log_lint(root, session, "edit-lint", [relative], findings, seconds)

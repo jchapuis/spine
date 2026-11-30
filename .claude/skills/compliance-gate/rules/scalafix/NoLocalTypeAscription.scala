@@ -28,7 +28,7 @@ class NoLocalTypeAscription extends SyntacticRule("NoLocalTypeAscription") {
         Patch.lint(
           diagnostic(
             defnDef.decltpe.get,
-            "Drop the return-type ascription on this local def — inference handles it. Exception: recursive defs (compiler requires it)."
+            "Drop the return-type ascription on this local def — inference handles it. Exception: a def that calls itself (compiler requires it)."
           )
         )
     }.asPatch
@@ -44,7 +44,15 @@ class NoLocalTypeAscription extends SyntacticRule("NoLocalTypeAscription") {
   }
 
   private def isRecursive(defnDef: Defn.Def): Boolean =
-    defnDef.body.collect { case name: Term.Name if name.value == defnDef.name.value => name }.nonEmpty
+    defnDef.body.collect {
+      case name: Term.Name if name.value == defnDef.name.value && !isMemberName(name) => name
+    }.nonEmpty
+
+  private def isMemberName(name: Term.Name): Boolean =
+    name.parent.exists {
+      case select: Term.Select => select.name eq name
+      case _                   => false
+    }
 
   private def isExtensionGroupBody(block: Term.Block): Boolean =
     block.parent.exists {

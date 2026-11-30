@@ -21,7 +21,9 @@ STATE_DIR = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "s
 
 
 class GateFailure(Exception):
-    pass
+    def __init__(self, message, seconds):
+        super().__init__(message)
+        self.seconds = seconds
 
 
 def git(cwd, *args):
@@ -62,15 +64,15 @@ def added_lines(root, relative, turn_base):
 
 
 def lint(root, files, with_scalafix, turn_base="HEAD"):
-    """(gate findings (error or warning) on the lines the working tree adds to these files since the turn's base,
-    seconds the gate took)."""
+    """The gate's findings (error or warning) on the lines the working tree adds to these files since the turn's base,
+    and the seconds the gate took."""
     started = time.monotonic()
     command = [str(GATE), "--json", "--diff", "workdir", "--base", turn_base, "--no-scalafmt", "--project-root", str(root),
                "--files", ",".join(files)]
     out = subprocess.run(command + ([] if with_scalafix else ["--no-scalafix"]), capture_output=True, text=True)
-    seconds = round(time.monotonic() - started, 1)
+    seconds = round(time.monotonic() - started, 2)
     if not out.stdout.strip().startswith("{"):
-        raise GateFailure(f"compliance-gate exited {out.returncode} with no report: {out.stderr.strip()[-300:]}")
+        raise GateFailure(f"compliance-gate exited {out.returncode} with no report: {out.stderr.strip()[-300:]}", seconds)
     added = {f: added_lines(root, f, turn_base) for f in files}
     findings = []
     for finding in json.loads(out.stdout)["findings"]:
@@ -234,7 +236,7 @@ def log_review(root, session, files, findings, meta, error=None):
                                     **({"error": error} if error else {})})
 
 
-def log_lint(root, session, hook, files, findings, seconds=None, error=None):
+def log_lint(root, session, hook, files, findings, seconds, error=None):
     """Every gate run of edit-lint and turn-check, findings or not: the clean runs are the denominator, and a run that
     failed is logged with its error so it is not counted as clean."""
     log_event(root, "lint", {"session": session, "hook": hook, "files": sorted(files),
