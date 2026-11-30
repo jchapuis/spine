@@ -3,7 +3,7 @@
 
 stdin is Claude Code's PostToolUse payload. Findings go back to the agent at once (exit 2, report on stderr), so it fixes
 the code while it still has it in mind; the mechanical rules never go through the model, so a verdict is the gate's
-own. The file is also recorded for turn-lint, which runs the Scalafix rules (a JVM start each, about 20 s) once per turn.
+own. The file is also recorded for turn-check, which runs the Scalafix rules (a JVM start each, about 20 s) once per turn.
 serena's rename_symbol and safe_delete_symbol rewrite other files too; only the file they name is checked here, and the
 pre-commit gate covers the rest.
 """

@@ -1,4 +1,4 @@
-"""What edit-lint and turn-lint share: where an edit landed, which lines it added, and the gate run on those files.
+"""What edit-lint and turn-check share: where an edit landed, which lines it added, and the gate run on those files.
 
 The list of files a session edited lives outside every repository, in one file per session, because a session can
 edit several repositories (the spine and a project under it) and their worktrees. Each line is `<checkout>\t<path>`.
@@ -95,3 +95,66 @@ def edited_files_by_checkout(session):
         if (Path(root) / relative).exists():
             by_checkout.setdefault(Path(root), set()).add(relative)
     return by_checkout
+
+
+REVIEW_PROMPT = Path(__file__).resolve().parent.parent / "turn-review.md"
+REVIEW_MODEL = os.environ.get("TURN_REVIEW_MODEL", "haiku")
+MAX_REVIEW_DIFF = 150_000
+
+
+class ReviewFailure(Exception):
+    pass
+
+
+def turn_diff(root, files):
+    """What the working tree adds to these files against HEAD; a file git has no HEAD version of shows whole."""
+    parts = []
+    for relative in files:
+        if git(root, "cat-file", "-e", f"HEAD:{relative}").returncode == 0:
+            parts.append(git(root, "diff", "HEAD", "--", relative).stdout)
+        else:
+            parts.append(git(root, "diff", "--no-index", "--", "/dev/null", relative).stdout)
+    return "".join(parts)
+
+
+def review(root, files):
+    """The turn-end Claude review of the questions a diff alone cannot answer (layers L3–L5): a headless claude run
+    with read-only tools on the checkout, from an empty directory so the project's own hooks do not run inside it."""
+    import tempfile
+    import time
+    diff = turn_diff(root, files)
+    if not diff.strip():
+        return [], {}
+    if len(diff) > MAX_REVIEW_DIFF:
+        raise ReviewFailure(f"the turn's diff is {len(diff)} characters, over the {MAX_REVIEW_DIFF} the review reads")
+    prompt = REVIEW_PROMPT.read_text(encoding="utf-8").replace("{root}", str(root)).replace("{diff}", diff)
+    started = time.monotonic()
+    with tempfile.TemporaryDirectory() as empty:
+        out = subprocess.run(
+            ["claude", "-p", "--model", REVIEW_MODEL, "--add-dir", str(root), "--allowedTools", "Read,Grep,Glob",
+             "--output-format", "json", "--max-turns", "30"],
+            input=prompt, capture_output=True, text=True, cwd=empty, timeout=170,
+        )
+    try:
+        envelope = json.loads(out.stdout)
+    except json.JSONDecodeError:
+        raise ReviewFailure(f"claude exited {out.returncode} with no JSON: {out.stderr.strip()[-300:]}")
+    text = envelope.get("result") or ""
+    match = re.search(r"\{.*\}", text, re.S)
+    if envelope.get("is_error") or not match:
+        raise ReviewFailure(f"the review gave no findings object ({envelope.get('subtype')}): {text[:300]}")
+    findings = json.loads(match.group(0)).get("findings", [])
+    meta = {"seconds": round(time.monotonic() - started, 1), "cost_usd": envelope.get("total_cost_usd"),
+            "turns": envelope.get("num_turns"), "diff_chars": len(diff)}
+    return findings, meta
+
+
+def log_review(root, session, files, findings, meta, error=None):
+    """One line per review in the main checkout's .abide, beside abide's own events, for labelling the trial week."""
+    common = git(root, "rev-parse", "--path-format=absolute", "--git-common-dir").stdout.strip()
+    main = Path(common).parent if common else root
+    import datetime
+    entry = {"at": datetime.datetime.now(datetime.timezone.utc).isoformat(), "session": session, "checkout": str(root),
+             "files": sorted(files), "findings": findings, **meta, **({"error": error} if error else {})}
+    with (main / ".abide" / "turn-review.jsonl").open("a", encoding="utf-8") as out:
+        out.write(json.dumps(entry) + "\n")

@@ -38,85 +38,6 @@
       }
     },
     {
-      "id": "server-architecture-service-depends-on-service",
-      "text": "A Service must not depend on another Service directly; it depends on an algebra (trait) the other service implements.",
-      "source": {
-        "path": ".claude/skills/server-architecture/SKILL.md"
-      },
-      "scope": [
-        "**/server/src/main/**/*.scala",
-        "**/infra/**/src/main/**/*.scala",
-        "**/src/main/**/*Service.scala",
-        "**/src/main/**/*Algebra.scala",
-        "**/src/main/**/*Alg.scala",
-        "**/src/main/**/*Logic.scala",
-        "**/src/main/**/*Repository.scala"
-      ],
-      "when": "edit",
-      "check": {
-        "type": "model",
-        "question": {
-          "type": "boolean",
-          "instructions": "Does a Service depend directly on another concrete Service (holding it as a constructor field or calling it), instead of depending on an algebra/trait that the other service implements?",
-          "criteria": {
-            "true": "class FooService(bar: BarService) — one concrete service holding another",
-            "false": "class FooService(bar: BarAlgebra) — the dependency is a trait/algebra"
-          }
-        }
-      }
-    },
-    {
-      "id": "server-architecture-logic-placement",
-      "text": "Orchestration/business logic belongs in a Logic trait behind an algebra; an algebra ships as a trait, not an object with concrete logic.",
-      "source": {
-        "path": ".claude/skills/server-architecture/SKILL.md"
-      },
-      "scope": [
-        "**/server/src/main/**/*.scala",
-        "**/infra/**/src/main/**/*.scala",
-        "**/src/main/**/*Service.scala",
-        "**/src/main/**/*Algebra.scala",
-        "**/src/main/**/*Alg.scala",
-        "**/src/main/**/*Logic.scala",
-        "**/src/main/**/*Repository.scala"
-      ],
-      "when": "edit",
-      "check": {
-        "type": "model",
-        "question": {
-          "type": "boolean",
-          "instructions": "Is business/orchestration logic placed where it does not belong: concrete multi-step logic inlined in a Service method, or an algebra shipped as an object with concrete logic and no trait, rather than behind a trait / in a Logic trait?",
-          "criteria": {
-            "true": "object FooAlg { def run = <concrete multi-step logic> } with no trait; business rules inlined directly in a Service method",
-            "false": "the algebra is a trait with its impl in the companion; orchestration lives in a dedicated Logic trait"
-          }
-        }
-      }
-    },
-    {
-      "id": "scala-plain-readable-names",
-      "text": "Names say what the thing is in domain terms; no abbreviations or metaphors where a plain name exists.",
-      "source": {
-        "path": ".claude/skills/scala/SKILL.md"
-      },
-      "scope": [
-        "**/*.scala",
-        "**/*.sc"
-      ],
-      "when": "edit",
-      "check": {
-        "type": "model",
-        "question": {
-          "type": "boolean",
-          "instructions": "Does this change introduce an identifier a newcomer could not read: an abbreviation (avgX, reqY, a single-letter non-idiomatic parameter), or a metaphor/jargon name (ask, ladder, rung, strut, filler) where a plain domain name exists?",
-          "criteria": {
-            "true": "val rl = ...; def ofBearing; a metaphor name for a concept that already has a plain word",
-            "false": "names say what the thing is in domain terms (heading, waypoint, remainingDistance)"
-          }
-        }
-      }
-    },
-    {
       "id": "cats-right-combinator",
       "text": "Pick the right Cats combinator: mapN for independent effects, foldMap for monoidal accumulation, for/yield for dependent steps.",
       "source": {
@@ -140,24 +61,144 @@
       }
     },
     {
-      "id": "factor-out-within-diff-duplication",
-      "text": "Do not define the same constant, fixture, or 2-3 line idiom twice across the change; lift it to one definition or an extension.",
+      "id": "scala-readable-steps",
+      "text": "Name the steps of a dense computation; for over nested flatMaps; lazy val for derived values; optics for deep copies.",
       "source": {
-        "path": ".claude/skills/factor-out/SKILL.md"
+        "path": ".claude/skills/scala/SKILL.md"
       },
       "scope": [
         "**/*.scala",
         "**/*.sc"
       ],
-      "when": "turn",
+      "when": "edit",
       "check": {
         "type": "model",
         "question": {
           "type": "boolean",
-          "instructions": "Does this change define the same thing twice — a constant, a test fixture, or a 2-3 line idiom repeated across the diff — that should be lifted to a single definition or an extension method?",
+          "instructions": "Does this change make a computation hard to follow: a lambda or def building its result from two or more inline collection pipelines with no named intermediate; two or more nested flatMaps instead of a for; a parameterless def deriving a value on an immutable type instead of a lazy val; or a .copy nested three deep instead of an optic?",
           "criteria": {
-            "true": "the same literal, fixture, or 3-line block copied into two files or two tests within this change",
-            "false": "shared values, fixtures, and idioms defined once and reused"
+            "true": "xs.map(x => (x.legs.filter(_.paved).map(_.km).sum, x.stops.groupMapReduce(_.kind)(_ => 1)(_ + _))); a.flatMap(x => b(x).flatMap(y => c(x, y))); def totalKm = legs.map(_.km).sum on a case class; s.copy(ride = s.ride.copy(plan = s.ride.plan.copy(step = n)))",
+            "false": "a named val per step; for/yield over dependent steps; lazy val totalKm; defs that take parameters; a one-level .copy; s.focus(_.ride.plan.step).replace(n)"
+          }
+        }
+      }
+    },
+    {
+      "id": "cats-effect-effect-discipline",
+      "text": "Side effects live in IO; blocking calls in IO.blocking; the weakest capability; no recovery inside a cats-mtl allow scope.",
+      "source": {
+        "path": ".claude/skills/cats-effect-io/SKILL.md"
+      },
+      "scope": [
+        "**/*.scala",
+        "**/*.sc"
+      ],
+      "when": "edit",
+      "check": {
+        "type": "model",
+        "question": {
+          "type": "boolean",
+          "instructions": "Does this change misuse effects: a side effect (println, mutation, Random, file or network call) outside IO; blocking I/O without IO.blocking; an Async constraint where Sync suffices; or handleErrorWith/recover/attempt inside an active Handle.allow/rescue scope?",
+          "criteria": {
+            "true": "def save(route: Route): IO[Unit] = { Files.writeString(path, json); IO.unit }; IO(Files.readAllBytes(path)); def parse[F[_]: Async](raw: String) that only uses Sync[F].delay; .attempt inside allow[RouteError]: ... .rescue",
+            "false": "IO.delay / IO.blocking around the side effect; Sync[F] for delay-only code; Async for callbacks; recovery after .rescue; IO.println in an IOApp"
+          }
+        }
+      }
+    },
+    {
+      "id": "logging-safe-and-placed",
+      "text": "Never log secrets or personal data; log in effectful layers only; attach the Throwable.",
+      "source": {
+        "path": ".claude/skills/logging/SKILL.md"
+      },
+      "scope": [
+        "**/server/src/main/**/*.scala",
+        "**/infra/**/src/main/**/*.scala",
+        "**/src/main/**/*Service.scala",
+        "**/src/main/**/*Algebra.scala",
+        "**/src/main/**/*Alg.scala",
+        "**/src/main/**/*Logic.scala",
+        "**/src/main/**/*Repository.scala"
+      ],
+      "when": "edit",
+      "check": {
+        "type": "model",
+        "question": {
+          "type": "boolean",
+          "instructions": "Does this change log badly: a secret, token, password, API key or personal data (email, name, precise location) in a log line; logging inside a pure helper or a repository; or an exception logged as text without passing its Throwable?",
+          "criteria": {
+            "true": "info\"refreshed token $accessToken\"; warn\"login failed for ${user.email}\"; a Logger in a Repository or a pure helper; error\"sync failed: ${e.getMessage}\"",
+            "false": "ids and counts (user $userId, 3 routes); logging in algebras, services and behaviors; logger.error(e)(s\"sync failed for $userId\"); no logging at all"
+          }
+        }
+      }
+    },
+    {
+      "id": "testing-static-expectations",
+      "text": "Tests assert static expectations, name load-bearing numbers, reuse shared generators and use the mocking library.",
+      "source": {
+        "path": ".claude/skills/testing/SKILL.md"
+      },
+      "scope": [
+        "**/src/test/**/*.scala",
+        "**/src/it/**/*.scala"
+      ],
+      "when": "edit",
+      "check": {
+        "type": "model",
+        "question": {
+          "type": "boolean",
+          "instructions": "Does this test weaken its expectations: an expected value recomputed with the code's own formula; a bare load-bearing number with no name; a generator redefined that a shared *Generators object already provides; or a hand-rolled Fake*/Stub* class where the mocking library would serve?",
+          "criteria": {
+            "true": "assertEquals(pace(d, t), d / t.toSeconds); assertEquals(plan.size, 17) with 17 unexplained; val genWatts = Gen.choose(0, 2000) beside ModelGenerators.genWatts; class FakeRouteRepository extends RouteRepository[IO]",
+            "false": "assertEquals(pace(10.km, 30.minutes), 3.minutes) with literal inputs; named constants; ModelGenerators.genWatts; mock[RouteRepository] with expectations; a real implementation"
+          }
+        }
+      }
+    },
+    {
+      "id": "types-first-signature-shape",
+      "text": "Signatures say what varies: enums over Boolean flags, parameters every branch reads, no named tuples in public signatures.",
+      "source": {
+        "path": ".claude/skills/types-first/SKILL.md"
+      },
+      "scope": [
+        "**/*.scala",
+        "**/*.sc"
+      ],
+      "when": "edit",
+      "check": {
+        "type": "model",
+        "question": {
+          "type": "boolean",
+          "instructions": "Does this change shape a signature loosely: a Boolean flag parameter that switches behaviour where a two-case enum belongs; a by-name, function or Option parameter that only one case branch reads, so callers pass a dummy; or a named tuple nested in a public signature?",
+          "criteria": {
+            "true": "def export(route: Route, compact: Boolean); render(step, onSkip: => IO[Unit]) read only in case Skippable, callers passing IO.unit; def summary: List[(name: String, km: Double)] on a public API",
+            "false": "enum ExportLayout { case Compact, Full }; parameters every branch reads; a case class instead of a public named tuple; a Boolean that is data (a record's isPublic field); private helpers returning named tuples"
+          }
+        }
+      }
+    },
+    {
+      "id": "types-first-closed-cases",
+      "text": "Option means domain-absent, never a flow stage or a hidden case; match arms with the same result are one arm.",
+      "source": {
+        "path": ".claude/skills/types-first/SKILL.md"
+      },
+      "scope": [
+        "**/*.scala",
+        "**/*.sc"
+      ],
+      "when": "edit",
+      "check": {
+        "type": "model",
+        "question": {
+          "type": "boolean",
+          "instructions": "Does this change model a case or stage loosely: an Option field on a record whose None means a flow stage (not done yet, failed halfway) or another kind of the thing, or three or more match arms with the same right-hand side and no bindings, not merged with |?",
+          "criteria": {
+            "true": "Upload(storedAt: Option[Instant]) where None = not stored yet; TargetBand(low: Option[Watts]) where None = a ceiling band; case Idle => Nil, case Paused => Nil, case Stopped => Nil",
+            "false": "an Option the domain can lack (a nickname, a missing sample); an enum of stages; arms that bind or differ; case Idle | Paused | Stopped => Nil"
           }
         }
       }

@@ -1,0 +1,68 @@
+#!/usr/bin/env python3
+"""Stop hook: before a turn ends, the session's edited files get the whole mechanical gate and a Claude review.
+
+stdin is Claude Code's Stop payload. edit-lint records each edited file. Two checks run on them in parallel, checkout
+by checkout, on the lines the working tree adds against HEAD:
+- the whole gate, ripgrep and Scalafix (layers L0–L1: a line or the syntax tree settles the answer);
+- a headless Claude review (lintlib.review, turn-review.md) of the questions a diff cannot answer alone: a definition
+  elsewhere, the sibling components, a convention (layers L3–L5). Its findings are logged to .abide/turn-review.jsonl.
+Findings keep the turn going once (decision: block), so the agent fixes them with the code still in context. On the
+stop after that (stop_hook_active) only the gate runs again; what is left is reported without blocking, and the list is
+cleared either way, so a finding the agent cannot fix never loops or comes back next turn. Edits made through a shell
+command are never recorded; the pre-commit gate stays the backstop.
+"""
+import json
+import sys
+from concurrent.futures import ThreadPoolExecutor
+
+import lintlib
+
+
+def check_checkout(root, files, session, with_review):
+    report = []
+    with ThreadPoolExecutor(2) as pool:
+        lint = pool.submit(lintlib.lint, root, files, True)
+        review = pool.submit(lintlib.review, root, files) if with_review else None
+        try:
+            findings = lint.result()
+            if findings:
+                report.append("compliance-gate rules broken by this turn's changes:\n" + lintlib.described(findings, prefix=f"{root.name}/"))
+        except lintlib.GateFailure as failure:
+            report.append(f"turn-check: the gate could not check {root}, so its changes are unchecked: {failure}")
+        if review:
+            try:
+                comments, meta = review.result()
+                lintlib.log_review(root, session, files, comments, meta)
+                if comments:
+                    report.append("review of this turn's changes (verify each against the code it cites, fix what holds):\n" + "\n".join(
+                        f"- {root.name}/{c.get('file')}:{c.get('line')} [{c.get('question')}] {c.get('finding')} "
+                        f"Evidence: {c.get('evidence')}. Fix: {c.get('fix')}" for c in comments))
+            except (lintlib.ReviewFailure, OSError, ValueError) as failure:
+                lintlib.log_review(root, session, files, [], {}, error=str(failure))
+                report.append(f"turn-check: the review of {root} could not run: {failure}")
+    return report
+
+
+def main():
+    payload = json.load(sys.stdin)
+    session = payload.get("session_id")
+    if not session:
+        return 0
+    second_stop = bool(payload.get("stop_hook_active"))
+    report = []
+    for root, files in lintlib.edited_files_by_checkout(session).items():
+        report += check_checkout(root, sorted(files), session, with_review=not second_stop)
+    if not report or second_stop:
+        lintlib.session_file_list(session).unlink(missing_ok=True)
+    if not report:
+        return 0
+    reason = "\n\n".join(report)
+    if second_stop:
+        print(reason, file=sys.stderr)
+        return 0
+    print(json.dumps({"decision": "block", "reason": reason + "\n\nFix these before finishing the turn."}))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

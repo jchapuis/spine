@@ -1,6 +1,6 @@
 #!/bin/sh
 # Turn on per-edit rule checks in one project: abide's judgment questions against the shared spine rubric and the local
-# kev server, and the gate's mechanical rules through edit-lint (each edit) and turn-lint (end of each turn).
+# kev server, and the gate's mechanical rules through edit-lint (each edit) and turn-check (end of each turn).
 #
 #   abide-enable <project-dir>               link the rubric, add abide's checking hooks, point abide at kev
 #   abide-enable --uninstall <project-dir>   remove all those hooks and the rubric link
@@ -36,11 +36,12 @@ mkdir -p "$PROJECT/.claude"
 [ -s "$SETTINGS" ] || echo '{}' > "$SETTINGS"
 
 # Every abide entry out (its own hooks and the serena shim), whichever event it sits under; other hooks stay.
-STRIP='if .hooks then .hooks |= (with_entries(.value |= (map(.hooks |= map(select((.command // "") | test("abide-hook\\.js|abide-serena|compliance-gate/bin/(edit|turn)-lint") | not))) | map(select(.hooks | length > 0)))) | with_entries(select(.value | length > 0))) else . end
+STRIP='if .hooks then .hooks |= (with_entries(.value |= (map(.hooks |= map(select((.command // "") | test("abide-hook\\.js|abide-serena|compliance-gate/bin/(edit-lint|turn-lint|turn-check)") | not))) | map(select(.hooks | length > 0)))) | with_entries(select(.value | length > 0))) else . end
   | if .hooks == {} then del(.hooks) else . end'
 # Serena's edit tools go through abide-serena, which replays each change to abide as a Write.
 # The gate's mechanical rules never go to the model: edit-lint runs its ripgrep rules on each edited file (lines the
-# edit added only), turn-lint runs the whole gate, Scalafix included, on the session's files when the turn ends.
+# edit added only); turn-check, when the turn ends, runs the whole gate (Scalafix included) and a Claude review of the
+# questions a diff cannot answer alone (turn-review.md) on the session's files.
 SERENA_EDITS="mcp__serena__(replace_content|replace_symbol_body|insert_after_symbol|insert_before_symbol|rename_symbol|safe_delete_symbol)"
 ADD='.hooks.UserPromptSubmit += [{hooks: [{type: "command", command: ($cmd + " turn-start"), timeout: 10}]}]
   | .hooks.PostToolUse += [{matcher: "Edit|Write|MultiEdit|apply_patch", hooks: [{type: "command", command: ($cmd + " post-tool-use"), timeout: 20}]}]
@@ -48,7 +49,7 @@ ADD='.hooks.UserPromptSubmit += [{hooks: [{type: "command", command: ($cmd + " t
   | .hooks.PostToolUse += [{matcher: $serena, hooks: [{type: "command", command: ($shim + " post " + $hook), timeout: 60}]}]
   | .hooks.Stop += [{hooks: [{type: "command", command: ($cmd + " stop"), timeout: 30}]}]
   | .hooks.PostToolUse += [{matcher: ("Edit|Write|MultiEdit|apply_patch|" + $serena), hooks: [{type: "command", command: $lint, timeout: 30}]}]
-  | .hooks.Stop += [{hooks: [{type: "command", command: $turnlint, timeout: 180}]}]'
+  | .hooks.Stop += [{hooks: [{type: "command", command: $turncheck, timeout: 180}]}]'
 
 TMP=$(mktemp "$SETTINGS.XXXXXX")
 IS_GIT=0
@@ -67,7 +68,7 @@ if [ "$UNINSTALL" = 1 ]; then
 fi
 ENSURE="\"$SCRIPT_DIR/abide-ensure\""
 jq --arg cmd "$ENSURE node \"$HOOK\"" --arg hook "\"$HOOK\"" --arg shim "$ENSURE node \"$SCRIPT_DIR/abide-serena\"" \
-  --arg lint "$ENSURE \"$SCRIPT_DIR/edit-lint\"" --arg turnlint "\"$SCRIPT_DIR/turn-lint\"" \
+  --arg lint "$ENSURE \"$SCRIPT_DIR/edit-lint\"" --arg turncheck "\"$SCRIPT_DIR/turn-check\"" \
   --arg serena "$SERENA_EDITS" "$STRIP | $ADD" "$SETTINGS" > "$TMP" && mv "$TMP" "$SETTINGS"
 
 # The shared rubric (/projects-update makes the same link; an existing file or link is left alone).
