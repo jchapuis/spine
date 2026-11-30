@@ -69,3 +69,5 @@ seafile-ignore.txt
 .abide/finetune/synthetic/mech/v5-hardneg/
 .abide/finetune/synthetic/qa-v5*/
 .abide/finetune/synthetic/relabel-v5/
+# Measurement scripts for the 2026-11 abide stats: temporary work, kept local
+.abide/finetune/stats/
