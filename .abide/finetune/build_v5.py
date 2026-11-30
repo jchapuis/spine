@@ -14,7 +14,8 @@ Sources and where they go:
   groups and assembled with the v5 question text; each state goes to the partition it had in split-v4.
 - new examples (synthetic/mech/<v5 generator>/, synthetic/raw/v5-*/, synthetic/real-mech/v5.txt) are split 70/15/15 by
   state, like split_data.py.
-- hard examples (abide's real verdicts, real/stats/items.jsonl, rebuilt by hard_examples()) go to train only.
+- hard examples (abide's real verdicts, real/stats/items.jsonl, rebuilt by hard_examples()) go to train, unless their
+  state already sits in a v4 partition: it stays there, so a state never appears in two partitions.
 A new state that equals a v4 state, a real evaluation state or a hard example's state takes that one's place instead.
 Mined real-history hunks played backwards are kept only when a group fires on them (as v4 did) or v4 had them.
 """

@@ -61,3 +61,11 @@ __pycache__/
 
 # Personal Seafile sync config — lives at the library root, not part of the spine.
 seafile-ignore.txt
+# v5 synthetic blocks and QA sheets use the project's package names: local until scrubbed
+.abide/finetune/synthetic/raw/v5-*/
+.abide/finetune/synthetic/mech/mech-file-layout/
+.abide/finetune/synthetic/mech/mech-library-idioms/
+.abide/finetune/synthetic/mech/mech-naming-shape/
+.abide/finetune/synthetic/mech/v5-hardneg/
+.abide/finetune/synthetic/qa-v5*/
+.abide/finetune/synthetic/relabel-v5/

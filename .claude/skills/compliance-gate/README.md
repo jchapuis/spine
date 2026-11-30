@@ -21,6 +21,7 @@ compliance-gate/
     edit-lint                           # Python, PostToolUse: the gate's ripgrep rules on the edited file's added lines
     turn-check                          # Python, Stop: the whole gate and a Claude review on the session's edited files
     lintlib.py                          # what edit-lint and turn-check share
+    test_lint_hooks.py                  # python3 -m unittest bin/test_lint_hooks.py (a fake claude stands in for the review)
   src/                                  # Scala-CLI source
     ComplianceGate.scala                # main + @main entry (mainargs)
     Diff.scala                          # git diff parsing
@@ -180,7 +181,7 @@ This checks all frontmatter against the schema, runs every fixture pair, and exe
 
 The gate is a **batch** check: it runs once, late (pre-commit / `/ck` / before a PR). [abide](https://github.com/coldteadotai/abide)
 adds a **per-edit** layer that checks a curated subset of the gate's judgment rules on *every* edit a coding
-agent makes, from outside its context window, and makes the agent repair a violation in the same turn. It does this
+agent makes, from outside its context window, and reports a violation to the agent in the same turn. It does this
 by asking a decision model one yes/no question per rule. Instead of the hosted model, we point it at
 [kev](https://github.com/jaredpalmer/kev) — Jared Palmer's open re-implementation of that same API — served locally,
 so no code leaves the machine and the model is ours to fine-tune.
@@ -202,7 +203,7 @@ L4 questions from a diff flagged correctly written refined types and reducers (2
 
 ```
 agent edit ──▶ edit-lint ──▶ gate, ripgrep rules, edited file ──▶ findings on added lines → agent repairs now
-           └─▶ abide hook ──▶ kev (local), L2 questions ──▶ ≥ threshold → warning / repair
+           └─▶ abide hook ──▶ kev (local), L2 questions ──▶ ≥ flag threshold → warning (act 1: never blocks)
 turn ends  ──▶ turn-check ──▶ whole gate (Scalafix too) + headless Claude review with read-only repo access,
                               on the files the session edited ──▶ findings keep the turn going once
 ```
@@ -214,10 +215,16 @@ files, edits made through a shell command and everything the per-edit layers ski
 
 ### Single source of truth
 
-`.abide/rubric.json` (at the spine root, committed, symlinked into each project by `/projects-update`) is a
-**hand-authored subset** of the judgment rules in `SKILL.md` §6 — each rule's `source` points back at the skill
-that owns it. **Do not run `abide compile`**: it would read `CLAUDE.md`/`AGENTS.md` and create a second rule home.
-When you change a §6 rule that abide carries, edit the rubric to match.
+`SKILL.md` §6 is the source of the judgment rules. Two files carry a subset of it, each for one layer, and each
+says which rules it carries:
+- `.abide/rubric.json` (at the spine root, committed, symlinked into each project by `/projects-update`): the L2
+  questions kev answers per edit. Each rule's `source` points back at the skill that owns it. Its question text is
+  what the model was trained on, so it changes only with a retrain. **Do not run `abide compile`** (it would read
+  `CLAUDE.md`/`AGENTS.md` and create a second rule home), nor `abide rubric validate` on the live file (it writes
+  per-repo hashes into it; validate a copy).
+- `turn-review.md`: the L3–L5 questions the turn-end review answers, as a prompt.
+
+When you change a §6 rule, edit whichever of the two carries it.
 
 ### Enabling it on a checkout
 
@@ -260,8 +267,9 @@ edit tools never reach the per-edit hook — only the pre-commit gate sees them.
 the agent to recompile the rubric from the project's `CLAUDE.md`, which would overwrite the shared rubric. `login` is
 only for abide's hosted model. To switch it off again: `abide-enable --uninstall projects/<name>`.
 
-Then start a new agent session and code as usual. A rule-breaking edit gets a repair request in the same turn,
-unless you explicitly asked for that behaviour; the agent then says so and leaves it.
+Then start a new agent session and code as usual. Mechanical findings and turn-review findings come back in the
+same turn for the agent to fix; kev's verdicts come back as warnings (the rubric's `act` threshold is 1, so kev never
+blocks an edit: in two months of v4 only 3 of its 13 blocks were right).
 
 Serving Kev-4B needs about 32 GB of RAM. On a smaller machine, `KEV_MODEL=jaredpalmer/kev-0.8b` serves the stock
 0.8B model, which is not fine-tuned and is far noisier.
@@ -278,8 +286,12 @@ checks, and on a third of edits for logic placement alone. `kev-serve` therefore
 - notes on clean real diffs 111 → 2
 - forced repairs on clean real diffs 1 → 0
 
-It is weak on `scala-plain-readable-names`, which still misses most naming violations, so the jargon pass stays the
-real check for names. The training pipeline, data and full results live in `.abide/finetune/`.
+That is v4, on the Hub. Its successor, v5 (trained on 17 judgment questions; the live rubric asks it the 8 L2 ones),
+is on trial from 2026-11-30: a local systemd drop-in, `~/.config/systemd/user/kev-serve.service.d/v5-trial.conf`, sets
+`KEV_MODEL` to `.abide/finetune/runs/scala-v5j-r2/checkpoint`; delete it and restart `kev-serve` to go back to v4. On
+the v5 real-code check, the questions that need more than a diff (names, refined values, placement) flagged correct
+code, which is why they moved to the turn-end review. The training pipeline, data and full results live in
+`.abide/finetune/`.
 
 **The model learns the rubric's exact question text.** If you edit a question in `.abide/rubric.json`, retrain
 (see `.abide/finetune/README.md`).

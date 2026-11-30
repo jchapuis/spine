@@ -6,7 +6,8 @@ by checkout, on the lines the working tree adds against HEAD:
 - the whole gate, ripgrep and Scalafix (layers L0–L1: a line or the syntax tree settles the answer);
 - a headless Claude review (lintlib.review, turn-review.md) of the questions a diff cannot answer alone: a definition
   elsewhere, the sibling components, a convention (layers L3–L5). Its findings are logged to .abide/turn-review.jsonl.
-Findings keep the turn going once (decision: block), so the agent fixes them with the code still in context. On the
+Findings keep the turn going once (decision: block); a check that could not run is
+reported on stderr and does not block, so the agent fixes them with the code still in context. On the
 stop after that (stop_hook_active) only the gate runs again; what is left is reported without blocking, and the list is
 cleared either way, so a finding the agent cannot fix never loops or comes back next turn. Edits made through a shell
 command are never recorded; the pre-commit gate stays the backstop.
@@ -19,28 +20,29 @@ import lintlib
 
 
 def check_checkout(root, files, session, with_review):
-    report = []
+    """(findings that keep the turn going, notes about checks that could not run)."""
+    blocking, notes = [], []
     with ThreadPoolExecutor(2) as pool:
         lint = pool.submit(lintlib.lint, root, files, True)
         review = pool.submit(lintlib.review, root, files) if with_review else None
         try:
             findings = lint.result()
             if findings:
-                report.append("compliance-gate rules broken by this turn's changes:\n" + lintlib.described(findings, prefix=f"{root.name}/"))
+                blocking.append("compliance-gate rules broken by this turn's changes:\n" + lintlib.described(findings, prefix=f"{root.name}/"))
         except lintlib.GateFailure as failure:
-            report.append(f"turn-check: the gate could not check {root}, so its changes are unchecked: {failure}")
+            notes.append(f"turn-check: the gate could not check {root}, so its changes are unchecked: {failure}")
         if review:
             try:
                 comments, meta = review.result()
                 lintlib.log_review(root, session, files, comments, meta)
                 if comments:
-                    report.append("review of this turn's changes (verify each against the code it cites, fix what holds):\n" + "\n".join(
-                        f"- {root.name}/{c.get('file')}:{c.get('line')} [{c.get('question')}] {c.get('finding')} "
+                    blocking.append("review of this turn's changes (verify each against the code it cites, fix what holds):\n" + "\n".join(
+                        f"- {root.name}/{c['file']}:{c['line']} [{c['question']}] {c['finding']} "
                         f"Evidence: {c.get('evidence')}. Fix: {c.get('fix')}" for c in comments))
-            except (lintlib.ReviewFailure, OSError, ValueError) as failure:
+            except lintlib.ReviewFailure as failure:
                 lintlib.log_review(root, session, files, [], {}, error=str(failure))
-                report.append(f"turn-check: the review of {root} could not run: {failure}")
-    return report
+                notes.append(f"turn-check: the review of {root} did not run: {failure}")
+    return blocking, notes
 
 
 def main():
@@ -49,14 +51,18 @@ def main():
     if not session:
         return 0
     second_stop = bool(payload.get("stop_hook_active"))
-    report = []
-    for root, files in lintlib.edited_files_by_checkout(session).items():
-        report += check_checkout(root, sorted(files), session, with_review=not second_stop)
-    if not report or second_stop:
+    checkouts = lintlib.edited_files_by_checkout(session)
+    with ThreadPoolExecutor(max(1, len(checkouts))) as pool:
+        results = list(pool.map(lambda item: check_checkout(item[0], sorted(item[1]), session, not second_stop), checkouts.items()))
+    blocking = [line for found, _ in results for line in found]
+    notes = [line for _, noted in results for line in noted]
+    if notes:
+        print("\n".join(notes), file=sys.stderr)
+    if not blocking or second_stop:
         lintlib.session_file_list(session).unlink(missing_ok=True)
-    if not report:
+    if not blocking:
         return 0
-    reason = "\n\n".join(report)
+    reason = "\n\n".join(blocking)
     if second_stop:
         print(reason, file=sys.stderr)
         return 0

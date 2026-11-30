@@ -49,7 +49,7 @@ ADD='.hooks.UserPromptSubmit += [{hooks: [{type: "command", command: ($cmd + " t
   | .hooks.PostToolUse += [{matcher: $serena, hooks: [{type: "command", command: ($shim + " post " + $hook), timeout: 60}]}]
   | .hooks.Stop += [{hooks: [{type: "command", command: ($cmd + " stop"), timeout: 30}]}]
   | .hooks.PostToolUse += [{matcher: ("Edit|Write|MultiEdit|apply_patch|" + $serena), hooks: [{type: "command", command: $lint, timeout: 30}]}]
-  | .hooks.Stop += [{hooks: [{type: "command", command: $turncheck, timeout: 180}]}]'
+  | .hooks.Stop += [{hooks: [{type: "command", command: $turncheck, timeout: 240}]}]'
 
 TMP=$(mktemp "$SETTINGS.XXXXXX")
 IS_GIT=0

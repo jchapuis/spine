@@ -125,7 +125,8 @@ the reviewer; the model never sees it.
 
 ## v5 additions (rubric-v5.json)
 
-v5 asks seven edit-phase questions. The `names` question is rewritten and two questions are new; the other four keep
+This section covers the first seven v5 edit-phase questions (the scoped section at the end adds nine more, for 17 in
+rubric-v5.json). The `names` question is rewritten and two questions are new; the other four keep
 the wording above. The exact text is in `.abide/finetune/rubric-v5.json`: read the `instructions` and `criteria`
 of `scala-plain-readable-names`, `types-first-closed-cases` and `scala-operation-placement` there before writing.
 The rules they come from are in `.claude/skills/scala/SKILL.md` (§ Naming, § Companion object placement,

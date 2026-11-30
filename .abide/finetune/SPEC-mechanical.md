@@ -1,3 +1,6 @@
+> Status (2026-11-30): history. Mechanical rules no longer go to kev; the gate's edit-lint and turn-check hooks run
+> them. Kept for the record of v4/v5 training.
+
 # Synthetic data for the mechanical-rule groups
 
 You write realistic Scala 3 code changes that teach a small decision model (kev) the compliance gate's mechanical

@@ -17,6 +17,9 @@ metrics:
   - accuracy
   - brier_score
 ---
+> Status (2026-11-30): this card describes v4, the model on the Hub. v5 (17 judgment questions, local checkpoint
+> `runs/scala-v5j-r2`) is on trial with the 8 hunk-level questions only; see `../../.claude/skills/compliance-gate/README.md`.
+
 
 # kev-4b-spine-scala
 

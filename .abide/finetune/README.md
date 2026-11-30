@@ -1,7 +1,10 @@
 # Fine-tuning kev on the abide rubric
 
-`kev-serve` serves `jchapuis/kev-4b-spine-scala`: Kev-4B fine-tuned to answer the six questions in
-`../rubric.json` on the diffs abide sends. This folder rebuilds it.
+`kev-serve` serves a Kev-4B fine-tuned to answer the questions in `../rubric.json` on the diffs abide sends:
+`jchapuis/kev-4b-spine-scala` (v4, on the Hub) by default, and since 2026-11-30 the local v5 checkpoint
+(`runs/scala-v5j-r2`) on trial, asked the 8 hunk-level (L2) questions of `rubric-v5.json`. This folder rebuilds them.
+Mechanical rules no longer go to the model (the gate's own hooks run them), so the mechanical material below is
+history: `build_v5.py judgment` is the live target, `label` and `eval` are not.
 
 The model learns the rubric's exact question text. **Editing a question in `rubric.json` means retraining.**
 
@@ -38,8 +41,7 @@ questions (`synthetic/relabel-v5/`), and the agreed real verdicts (train). QA of
 v5 adds three mechanical groups (`mech-file-layout`, `mech-naming-shape`, `mech-library-idioms`), widens
 `mech-iron-invariants`, rewords four v4 groups where real use showed false blocks, rewrites
 `scala-plain-readable-names` and adds two judgment questions (`types-first-closed-cases`, `scala-operation-placement`).
-`rubric.json` stays on v4 until a v5 model ships; `sync_rubric_v5.py` copies `mechanical-groups.json` into
-`rubric-v5.json`.
+The live `rubric.json` takes the L2 subset of `rubric-v5.json` (see compliance-gate/README.md, layers).
 
 | Step | Command |
 |---|---|

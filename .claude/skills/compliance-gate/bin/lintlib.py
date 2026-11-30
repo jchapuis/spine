@@ -3,10 +3,14 @@
 The list of files a session edited lives outside every repository, in one file per session, because a session can
 edit several repositories (the spine and a project under it) and their worktrees. Each line is `<checkout>\t<path>`.
 """
+import datetime
 import json
 import os
 import re
 import subprocess
+import sys
+import tempfile
+import time
 from pathlib import Path
 
 GATE = Path(__file__).resolve().parent / "compliance-gate"
@@ -99,11 +103,32 @@ def edited_files_by_checkout(session):
 
 REVIEW_PROMPT = Path(__file__).resolve().parent.parent / "turn-review.md"
 REVIEW_MODEL = os.environ.get("TURN_REVIEW_MODEL", "haiku")
+REVIEW_SECONDS = 120
 MAX_REVIEW_DIFF = 150_000
+FINDING_FIELDS = ("file", "line", "question", "finding")
 
 
 class ReviewFailure(Exception):
     pass
+
+
+def numbered(diff):
+    """The diff with each added line prefixed by its line number in the new file, so findings can cite it."""
+    out, line = [], 0
+    for text in diff.split("\n"):
+        header = re.match(r"^@@ -\S+ \+(\d+)", text)
+        if header:
+            line = int(header.group(1))
+            out.append(text)
+        elif text.startswith("+") and not text.startswith("+++"):
+            out.append(f"+{line:5}| {text[1:]}")
+            line += 1
+        elif text.startswith(" "):
+            out.append(f" {line:5}| {text[1:]}")
+            line += 1
+        else:
+            out.append(text)
+    return "\n".join(out)
 
 
 def turn_diff(root, files):
@@ -117,44 +142,67 @@ def turn_diff(root, files):
     return "".join(parts)
 
 
+def findings_object(text):
+    """The first JSON object in the reply that carries a findings list; prose around it is ignored."""
+    decoder = json.JSONDecoder()
+    for start in (m.start() for m in re.finditer(r"\{", text)):
+        try:
+            value, _ = decoder.raw_decode(text, start)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(value, dict) and isinstance(value.get("findings"), list):
+            return value["findings"]
+    return None
+
+
 def review(root, files):
     """The turn-end Claude review of the questions a diff alone cannot answer (layers L3–L5): a headless claude run
-    with read-only tools on the checkout, from an empty directory so the project's own hooks do not run inside it."""
-    import tempfile
-    import time
+    with read-only tools on the checkout, from an empty directory so the project's own hooks do not run inside it.
+    Only findings with every field and high confidence are kept: a wrong finding costs more than a missed one."""
     diff = turn_diff(root, files)
     if not diff.strip():
         return [], {}
     if len(diff) > MAX_REVIEW_DIFF:
         raise ReviewFailure(f"the turn's diff is {len(diff)} characters, over the {MAX_REVIEW_DIFF} the review reads")
-    prompt = REVIEW_PROMPT.read_text(encoding="utf-8").replace("{root}", str(root)).replace("{diff}", diff)
+    template = REVIEW_PROMPT.read_text(encoding="utf-8").replace("{root}", str(root))
+    prompt = template.replace("{diff}", numbered(diff))
     started = time.monotonic()
-    with tempfile.TemporaryDirectory() as empty:
-        out = subprocess.run(
-            ["claude", "-p", "--model", REVIEW_MODEL, "--add-dir", str(root), "--allowedTools", "Read,Grep,Glob",
-             "--output-format", "json", "--max-turns", "30"],
-            input=prompt, capture_output=True, text=True, cwd=empty, timeout=170,
-        )
+    try:
+        with tempfile.TemporaryDirectory() as empty:
+            out = subprocess.run(
+                ["claude", "-p", "--model", REVIEW_MODEL, "--add-dir", str(root), "--allowedTools", "Read,Grep,Glob",
+                 "--output-format", "json", "--max-turns", "30"],
+                input=prompt, capture_output=True, text=True, cwd=empty, timeout=REVIEW_SECONDS,
+            )
+    except subprocess.TimeoutExpired:
+        raise ReviewFailure(f"the review did not finish within {REVIEW_SECONDS} s")
+    except FileNotFoundError:
+        raise ReviewFailure("the claude command is not on PATH")
     try:
         envelope = json.loads(out.stdout)
     except json.JSONDecodeError:
         raise ReviewFailure(f"claude exited {out.returncode} with no JSON: {out.stderr.strip()[-300:]}")
     text = envelope.get("result") or ""
-    match = re.search(r"\{.*\}", text, re.S)
-    if envelope.get("is_error") or not match:
+    findings = None if envelope.get("is_error") else findings_object(text)
+    if findings is None:
         raise ReviewFailure(f"the review gave no findings object ({envelope.get('subtype')}): {text[:300]}")
-    findings = json.loads(match.group(0)).get("findings", [])
     meta = {"seconds": round(time.monotonic() - started, 1), "cost_usd": envelope.get("total_cost_usd"),
-            "turns": envelope.get("num_turns"), "diff_chars": len(diff)}
-    return findings, meta
+            "turns": envelope.get("num_turns"), "diff_chars": len(diff), "model": REVIEW_MODEL,
+            "dropped_low_confidence": sum(1 for f in findings if isinstance(f, dict) and f.get("confidence") != "high")}
+    kept = [f for f in findings if isinstance(f, dict) and all(f.get(k) for k in FINDING_FIELDS) and f.get("confidence") == "high"]
+    return kept, {**meta, "all_findings": findings}
 
 
 def log_review(root, session, files, findings, meta, error=None):
-    """One line per review in the main checkout's .abide, beside abide's own events, for labelling the trial week."""
+    """One line per review in the main checkout's .abide, beside abide's own events, for labelling the trial week.
+    A log that cannot be written is reported, never fatal to the hook."""
     common = git(root, "rev-parse", "--path-format=absolute", "--git-common-dir").stdout.strip()
     main = Path(common).parent if common else root
-    import datetime
     entry = {"at": datetime.datetime.now(datetime.timezone.utc).isoformat(), "session": session, "checkout": str(root),
              "files": sorted(files), "findings": findings, **meta, **({"error": error} if error else {})}
-    with (main / ".abide" / "turn-review.jsonl").open("a", encoding="utf-8") as out:
-        out.write(json.dumps(entry) + "\n")
+    try:
+        (main / ".abide").mkdir(exist_ok=True)
+        with (main / ".abide" / "turn-review.jsonl").open("a", encoding="utf-8") as out:
+            out.write(json.dumps(entry) + "\n")
+    except OSError as failure:
+        print(f"turn-check: could not log the review to {main}/.abide: {failure}", file=sys.stderr)
